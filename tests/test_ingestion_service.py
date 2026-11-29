@@ -16,6 +16,8 @@ ALLE_QUELLEN_URLS = {
     Quelle.HAUFE_IMMOBILIEN: "https://haufe.example/feed",
     Quelle.PROPMODO: "https://propmodo.example/feed",
     Quelle.BITKOM: "https://bitkom.example/feed",
+    Quelle.HEISE: "https://heise.example/feed",
+    Quelle.GOLEM: "https://golem.example/feed",
 }
 
 
@@ -49,7 +51,7 @@ class FakeArtikelRepository:
         self._gespeicherte[artikel.id] = artikel
 
 
-def test_ingestiere_alle_quellen_queries_all_five_sources() -> None:
+def test_ingestiere_alle_quellen_queries_all_seven_sources() -> None:
     feed_port = FakeFeedPort()
     repository = FakeArtikelRepository()
     service = IngestionService(feed_port, repository, ALLE_QUELLEN_URLS)
@@ -159,3 +161,31 @@ def test_entries_without_a_link_are_skipped_not_collided() -> None:
 
     assert ergebnis.neue_artikel == []
     assert ergebnis.fehlgeschlagene_quellen == []
+
+
+def test_unsafe_article_links_are_skipped_without_blocking_valid_entries() -> None:
+    entries = [
+        FeedEintrag(link="javascript:alert(1)", titel="Invalid", veroeffentlicht_am=None),
+        FeedEintrag(link="https://user:pass@example.com/a", titel="Credentials", veroeffentlicht_am=None),
+        FeedEintrag(link="https://example.com/ok", titel="Valid", veroeffentlicht_am=None),
+    ]
+    feed = FakeFeedPort(eintraege_je_url={ALLE_QUELLEN_URLS[Quelle.CIO_COM]: entries})
+    result = IngestionService(feed, FakeArtikelRepository(), ALLE_QUELLEN_URLS).ingestiere_alle_quellen()
+    assert [a.titel for a in result.neue_artikel] == ["Valid"]
+
+
+def test_reingestion_invokes_dedup_policy_for_known_article() -> None:
+    entry = FeedEintrag(link="https://example.com/known", titel="Known", veroeffentlicht_am=None)
+    feed = FakeFeedPort(eintraege_je_url={ALLE_QUELLEN_URLS[Quelle.CIO_COM]: [entry]})
+    repository = FakeArtikelRepository()
+    initial = IngestionService(feed, repository, ALLE_QUELLEN_URLS).ingestiere_alle_quellen()
+    calls = []
+
+    def reopen(artikel_id, now):
+        calls.append((artikel_id, now))
+        return initial.neue_artikel[0]
+
+    result = IngestionService(feed, repository, ALLE_QUELLEN_URLS, reopen).ingestiere_alle_quellen()
+    assert result.neue_artikel == initial.neue_artikel
+    assert calls[0][0] == initial.neue_artikel[0].id
+    assert calls[0][1].tzinfo is not None

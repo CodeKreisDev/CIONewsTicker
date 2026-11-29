@@ -134,3 +134,24 @@ def test_bewerte_relevanz_extracts_the_x_of_10_score_not_an_unrelated_digit() ->
     adapter = OpenAILLMAdapter(api_key="unused", client=client)
 
     assert adapter.bewerte_relevanz("Title", "Description") == 9
+
+
+def test_fasse_zusammen_parses_expected_json() -> None:
+    client = _FakeClient(content='{"kategorie":"Enterprise IT & Cyber","zusammenfassung":"Wichtig."}')
+    adapter = OpenAILLMAdapter(api_key="unused", client=client)
+    assert adapter.fasse_zusammen("Titel", "Beschreibung") == ("Enterprise IT & Cyber", "Wichtig.")
+    assert "Beschreibung" in client.completions.letzter_aufruf["messages"][1]["content"]
+
+
+@pytest.mark.parametrize("response", ["not-json", "[]", '{"kategorie": 2}', '{"kategorie":"x","zusammenfassung":123}'])
+def test_fasse_zusammen_rejects_bad_json(response: str) -> None:
+    adapter = OpenAILLMAdapter(api_key="unused", client=_FakeClient(content=response))
+    with pytest.raises(LLMAntwortUngueltigError):
+        adapter.fasse_zusammen("Titel", "Beschreibung")
+
+
+def test_deep_dive_passes_public_source_to_llm() -> None:
+    client = _FakeClient(content="Vertiefung")
+    adapter = OpenAILLMAdapter(api_key="unused", client=client)
+    assert adapter.vertiefe("Titel", "Öffentlicher Quelltext") == "Vertiefung"
+    assert "Öffentlicher Quelltext" in client.completions.letzter_aufruf["messages"][1]["content"]

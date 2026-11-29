@@ -60,7 +60,7 @@ Architektur und Code:*
 | Begriff | Bedeutung | Beispiel |
 |---------|-----------|----------|
 | **Artikel** | Ein einzelner über RSS abgerufener News-Beitrag einer Quelle. | Ein CIO.com-Beitrag über eine neue EU-Regulierung. |
-| **Quelle** | Einer der fünf fest definierten RSS-Feeds. | BSI-Presse-Feed. |
+| **Quelle** | Einer der sieben fest definierten RSS-Feeds. | BSI-Presse-Feed. |
 | **Relevanz-Score** | Vom LLM vergebene Zahl 1–10, Relevanz für die Zielperson. | Score 8 für einen BSI-Sicherheitshinweis. |
 | **Schwellenwert** | Score-Grenzwert 7; darunter wird verworfen. | Artikel mit Score 6 erscheint nicht im Briefing. |
 | **Briefing** | Das tägliche, kategorisierte Markdown-Dokument aus den Top-Artikeln. | Das Dokument, das der CIO um 07:00 Uhr erhält. |
@@ -83,7 +83,7 @@ siehe `ArtikelStatus` in Abschnitt 7.
 |--------|-----------|--------------------|-------------|
 | **Artikel** | Ja (eindeutige ID, z. B. abgeleitet aus Quelle+Link) | Titel, Link, Quelle, VeröffentlichtAm, EingegangenAm, RelevanzScore (nach Bewertung), Kategorie (nach Auswahl), ArtikelStatus | Gehört zu genau einer Quelle; kann in einem Briefing referenziert werden |
 | **Briefing** | Ja (Identität = Versanddatum, ein Briefing pro Werktag) | VersandZeitpunkt, VersandStatus, Liste referenzierter Artikel-IDs (max. 5) | Referenziert 0–5 Artikel; referenziert nicht deren internen Zustand, nur die ID |
-| **Quelle** | `[GEÄNDERT]` Value Object (feste Konfiguration von 5 Quellen) — bestätigt durch Validierung; Feed-Gesundheits-Tracking ist bewusst kein Domänenkonzept, sondern Architektur-/Monitoring-Thema | Name, FeedURL | Liefert Artikel |
+| **Quelle** | `[GEÄNDERT]` Value Object (feste Konfiguration von 7 Quellen) — bestätigt durch Validierung; Feed-Gesundheits-Tracking ist bewusst kein Domänenkonzept, sondern Architektur-/Monitoring-Thema | Name, FeedURL | Liefert Artikel |
 | **Whitelist-Chat-ID** | Nein (Value Object, genau ein konfigurierter Wert) | Chat-ID | Bestimmt Zugriff auf das gesamte System |
 | **DeepDiveAnfrage** | `[ANNAHME]` kein eigenständiges, persistiertes Aggregat — kurzlebiger Vorgang, referenziert einen Artikel aus dem aktuellen Briefing | Angefragter Artikel, Zeitpunkt | Bezieht sich auf genau einen Artikel im aktuellen Briefing |
 
@@ -94,7 +94,7 @@ das Dedup-Fenster, das Tage-übergreifend prüft).
 
 ### 4.2 Datenherkunft
 
-Ausschließlich die RSS-Feeds der fünf definierten Quellen — keine manuelle Eingabe,
+Ausschließlich die RSS-Feeds der sieben definierten Quellen — keine manuelle Eingabe,
 keine widersprüchlichen Quellen mit Prioritätskonflikt (jeder Artikel stammt eindeutig
 aus genau einer Quelle).
 
@@ -176,6 +176,10 @@ Eingegangen → Bewertet → Verworfen
   von „nie relevant gewesen" (`Verworfen`).
 - **Bewertet → ImBriefing:** automatisch, wenn Score ≥ 7 **und** der Artikel bei der
   Top-5-Auswahl berücksichtigt wird.
+- **ImBriefing → Eingegangen:** nur wenn der Artikel nach einer erfolgreichen
+  Zustellung frühestens 24 Stunden später erneut im Feed erscheint und keine
+  vorbereitete oder ungewiss zugestellte Briefing-Ausgabe ihn noch referenziert.
+  Der bestehende Artikel beginnt dann einen neuen Bewertungszyklus.
 
 ---
 

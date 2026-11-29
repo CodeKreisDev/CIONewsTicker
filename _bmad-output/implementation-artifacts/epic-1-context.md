@@ -4,7 +4,7 @@
 
 ## Goal
 
-Epic 1 liefert dem einzigen CIO an jedem Werktag bis 07:00 Uhr ein kompaktes, relevanzgefiltertes Telegram-Briefing aus den fünf festgelegten öffentlichen RSS-Quellen. Die Pipeline ingestiert, dedupliziert, bewertet, filtert, kategorisiert und synthetisiert Nachrichten; wenn keine relevanten Artikel verfügbar sind oder alle Feeds ausfallen, wird stattdessen ausdrücklich „Kein relevantes Briefing heute“ gesendet. Der Bot reagiert ausschließlich auf die konfigurierte Chat-ID, damit das zentrale Versprechen — in unter zwei Minuten zu wissen, was zählt, ohne kritische Warnungen zu übersehen — zuverlässig und geschützt erfüllt wird.
+Epic 1 liefert dem einzigen CIO an jedem Werktag bis 07:00 Uhr ein kompaktes, relevanzgefiltertes Telegram-Briefing aus den sieben festgelegten öffentlichen RSS-Quellen. Die Pipeline ingestiert, dedupliziert, bewertet, filtert, kategorisiert und synthetisiert Nachrichten; wenn keine relevanten Artikel verfügbar sind oder alle Feeds ausfallen, wird stattdessen ausdrücklich „Kein relevantes Briefing heute“ gesendet. Der Bot reagiert ausschließlich auf die konfigurierte Chat-ID, damit das zentrale Versprechen — in unter zwei Minuten zu wissen, was zählt, ohne kritische Warnungen zu übersehen — zuverlässig und geschützt erfüllt wird.
 
 ## Stories
 
@@ -16,7 +16,7 @@ Epic 1 liefert dem einzigen CIO an jedem Werktag bis 07:00 Uhr ein kompaktes, re
 
 ## Requirements & Constraints
 
-- Ein nächtlicher Lauf ruft alle fünf Quellen (CIO.com, BSI, Haufe Immobilien, Propmodo, Bitkom) einmal ab. Der Ausfall einer Quelle darf die Verarbeitung der übrigen Quellen nicht blockieren und muss erkennbar bleiben.
+- Ein nächtlicher Lauf ruft alle sieben Quellen (CIO.com, BSI, Haufe Immobilien, Propmodo, Bitkom, Heise, Golem) einmal ab. Der Ausfall einer Quelle darf die Verarbeitung der übrigen Quellen nicht blockieren und muss erkennbar bleiben.
 - Neue Artikel werden als `Artikel` mit Zustand „Eingegangen“ verarbeitet. Derselbe Quellen-Link darf innerhalb des 24-Stunden-Dedup-Fensters nicht erneut gemeldet werden; eine inhaltliche Deduplizierung über verschiedene Quellen ist im MVP nicht erforderlich.
 - Jeder eingegangene Artikel erhält durch die LLM-Bewertung einen Relevanz-Score von 1–10 für die Persona CIO im Immobiliensektor. Scores unter 7 werden verworfen und dürfen nicht im Briefing erscheinen.
 - Die Synthese erstellt ein Markdown-Briefing mit höchstens fünf Artikeln. Jeder Artikel gehört genau einer Kategorie: „Real Estate & ESG“ oder „Enterprise IT & Cyber“. Auswahl erfolgt nach Score absteigend, bei Gleichstand nach neuerem Artikel; qualifizierte, nicht ausgewählte Artikel bleiben fachlich von verworfenen Artikeln unterscheidbar.

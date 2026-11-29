@@ -15,7 +15,7 @@ Architektur-Spine in umsetzbare Epics und User Stories.
 
 ### Functional Requirements
 
-- FR1: Das System ruft 1× täglich die RSS-Feeds aller fünf definierten Quellen ab.
+- FR1: Das System ruft 1× täglich die RSS-Feeds aller sieben definierten Quellen ab.
 - FR2: Das System darf keinen Artikel erneut melden, der innerhalb der letzten 24 Stunden bereits im Briefing enthalten war.
 - FR3: Das System bewertet jeden abgerufenen Artikel auf einer Skala von 1–10 hinsichtlich seiner Relevanz für die Ziel-Persona.
 - FR4: Artikel mit einem Relevanz-Score unter 7 werden automatisch verworfen und erscheinen nicht im Briefing.
@@ -111,11 +111,11 @@ damit ich mich nicht manuell durch mehrere Feeds hangeln muss.
 
 **Acceptance Criteria:**
 
-**Given** die fünf definierten Quellen (CIO.com, BSI, Haufe Immobilien, Propmodo, Bitkom)
+**Given** die sieben definierten Quellen (CIO.com, BSI, Haufe Immobilien, Propmodo, Bitkom, Heise, Golem)
 **When** der nächtliche Ingestion-Lauf startet
-**Then** werden alle fünf Feeds abgerufen (FR1)
+**Then** werden alle sieben Feeds abgerufen (FR1)
 
-**Given** eine der fünf Quellen ist nicht erreichbar
+**Given** eine der sieben Quellen ist nicht erreichbar
 **When** der Ingestion-Lauf läuft
 **Then** werden die übrigen Quellen trotzdem vollständig verarbeitet (FR1, NFR5)
 
@@ -184,7 +184,7 @@ damit ich Stille niemals mit einem Systemausfall verwechsle.
 **When** die Zustellungszeit (07:00 Uhr) erreicht wird
 **Then** erhalte ich eine explizite „Kein relevantes Briefing heute"-Nachricht (FR7)
 
-**Given** alle fünf Quellen sind in der Nacht ausgefallen
+**Given** alle sieben Quellen sind in der Nacht ausgefallen
 **When** die Zustellungszeit erreicht wird
 **Then** erhalte ich ebenfalls die explizite Leer-Nachricht statt Stille (FR7, NFR4)
 **And** die Leer-Nachricht unterscheidet sich im Wortlaut klar erkennbar von einem Fehler/Ausfall

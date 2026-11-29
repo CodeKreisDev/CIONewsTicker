@@ -62,8 +62,8 @@ Mehrbenutzer-Erweiterung ist kein Ziel dieses PRDs.
 ## 3. Glossar
 
 - **Artikel** — ein einzelner über RSS abgerufener News-Beitrag einer Quelle.
-- **Quelle** — einer der fünf fest definierten RSS-Feeds (CIO.com, BSI, Haufe
-  Immobilien, Propmodo, Bitkom Presse-Feed).
+- **Quelle** — einer der sieben fest definierten RSS-Feeds (CIO.com, BSI, Haufe
+  Immobilien, Propmodo, Bitkom Presse-Feed, Heise, Golem).
 - **Relevanz-Score** — vom LLM vergebene Zahl 1–10, die die Relevanz eines Artikels für
   die Zielperson „CIO im Immobiliensektor" ausdrückt.
 - **Schwellenwert** — der Score-Grenzwert 7; Artikel darunter werden verworfen.
@@ -83,16 +83,16 @@ Mehrbenutzer-Erweiterung ist kein Ziel dieses PRDs.
 ### 4.1 Ingestion
 
 **Beschreibung:** Das System ruft einmal täglich, nachts gegen 04:00 Uhr, die RSS-Feeds
-der fünf definierten Quellen ab und bereitet neue Artikel für die Bewertung vor.
+der sieben definierten Quellen ab und bereitet neue Artikel für die Bewertung vor.
 `[ASSUMPTION]` Die genaue Uhrzeit (04:00) ist ein Richtwert aus dem Ursprungsdokument,
 keine harte Vorgabe.
 
 #### FR-1: Täglicher Feed-Abruf
 
-Das System ruft 1× täglich die RSS-Feeds aller fünf definierten Quellen ab.
+Das System ruft 1× täglich die RSS-Feeds aller sieben definierten Quellen ab.
 
 **Consequences (testable):**
-- Alle fünf Quellen werden bei jedem Lauf angefragt, unabhängig davon, ob eine Quelle
+- Alle sieben Quellen werden bei jedem Lauf angefragt, unabhängig davon, ob eine Quelle
   beim letzten Lauf fehlgeschlagen ist.
 - Ein Fehlschlag einer einzelnen Quelle blockiert nicht den Abruf der übrigen Quellen.
 
@@ -237,14 +237,14 @@ whitelisteten Telegram-Chat-ID; Nachrichten von anderen Absendern werden ignorie
 - Keine Umgehung von Paywalls — ausschließlich öffentliche RSS-Feeds und offene APIs.
 - Kein interner Unternehmenskontext als LLM-Input — der Agent arbeitet ausschließlich
   auf Basis externer, öffentlicher News.
-- Keine zusätzlichen Quellen über die fünf definierten hinaus im MVP.
+- Keine zusätzlichen Quellen über die sieben definierten hinaus im MVP.
 - Kein Abruf vergangener Briefings auf Zuruf im MVP (siehe Open Question §8.1).
 
 ## 6. MVP Scope
 
 ### 6.1 In Scope
 
-- Täglicher automatisierter RSS-Abruf der fünf definierten Quellen (FR-1).
+- Täglicher automatisierter RSS-Abruf der sieben definierten Quellen (FR-1).
 - Deduplizierung über ein 24-Stunden-Fenster (FR-2).
 - LLM-Relevanz-Scoring und Filterung bei Schwellenwert 7 (FR-3, FR-4).
 - Kategorisierte Markdown-Synthese (FR-5).
@@ -258,7 +258,7 @@ whitelisteten Telegram-Chat-ID; Nachrichten von anderen Absendern werden ignorie
   v2-Planung (siehe Brief).
 - Abruf vergangener Briefings, manueller "Jetzt aktualisieren"-Befehl — potenzielle v2
   Erweiterung `[NOTE FOR PM]`, siehe Open Questions.
-- Erweiterung der Quellenliste über die fünf definierten hinaus — v2, abhängig von
+- Erweiterung der Quellenliste über die sieben definierten hinaus — v2, abhängig von
   Nutzungserfahrung.
 - Feiertagskalender-Logik für die Zustellung — v2, siehe Open Question §8.2.
 

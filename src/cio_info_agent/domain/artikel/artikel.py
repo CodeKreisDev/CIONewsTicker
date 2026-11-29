@@ -112,3 +112,30 @@ class Artikel:
             )
         return replace(self, status=ArtikelStatus.VERWORFEN)
 
+    def ins_briefing_aufnehmen(self) -> "Artikel":
+        """Transition a relevant, scored article into the briefing."""
+        self._pruefe_briefing_kandidat()
+        return replace(self, status=ArtikelStatus.IM_BRIEFING)
+
+    def nicht_auswaehlen(self) -> "Artikel":
+        """Record that a relevant candidate was not selected."""
+        self._pruefe_briefing_kandidat()
+        return replace(self, status=ArtikelStatus.QUALIFIZIERT_NICHT_AUSGEWAEHLT)
+
+    def wieder_eingegangen(self) -> "Artikel":
+        """Start a new scoring cycle after the delivery deduplication window."""
+        if self.status != ArtikelStatus.IM_BRIEFING:
+            raise UngueltigerZustandsuebergangError(
+                "Only a previously selected Artikel can start a new ingestion cycle."
+            )
+        return replace(self, status=ArtikelStatus.EINGEGANGEN, relevanz_score=None)
+
+    def _pruefe_briefing_kandidat(self) -> None:
+        if (
+            self.status != ArtikelStatus.BEWERTET
+            or self.relevanz_score is None
+            or not self.relevanz_score.ist_relevant()
+        ):
+            raise UngueltigerZustandsuebergangError(
+                "Only a scored, relevant Artikel can be selected for a briefing."
+            )

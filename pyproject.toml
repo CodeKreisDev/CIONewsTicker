@@ -8,6 +8,8 @@ dependencies = [
     "feedparser>=6.0.14",
     "apscheduler>=3.11.3",
     "openai>=3.37.0",
+    "anthropic>=2.14.0",
+    "python-dotenv>=1.2.4",
 ]
 
 [dependency-groups]

@@ -1,4 +1,4 @@
-"""Port for scoring an Artikel's relevance via an LLM.
+"""Port for relevance scoring, briefing synthesis and deep dives via an LLM.
 
 Infrastructure provides the concrete provider adapter; the application layer
 only ever depends on this Protocol (AD-6), so the LLM provider is swappable
@@ -27,7 +27,7 @@ class LLMAntwortUngueltigError(RuntimeError):
 
 
 class LLMPort(Protocol):
-    """Scores a single Artikel's relevance for the CIO persona."""
+    """Public-news LLM operations for the CIO persona."""
 
     def bewerte_relevanz(self, titel: str, beschreibung: str) -> int:
         """Return a relevance score from 1 (irrelevant) to 10 (critical).
@@ -37,4 +37,12 @@ class LLMPort(Protocol):
             LLMAntwortUngueltigError: if the response could not be parsed
                 into a valid 1-10 integer.
         """
+        ...
+
+    def fasse_zusammen(self, titel: str, beschreibung: str) -> tuple[str, str]:
+        """Return a category and a short German briefing summary."""
+        ...
+
+    def vertiefe(self, titel: str, text: str) -> str:
+        """Return a German deep dive based on the public article text."""
         ...
