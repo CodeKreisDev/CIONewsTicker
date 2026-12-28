@@ -157,6 +157,9 @@ kategorisiert in „Real Estate & ESG" und „Enterprise IT & Cyber".
 - Jeder Artikel im Briefing ist genau einer der beiden Kategorien zugeordnet.
 - Das Briefing enthält zwischen 3 und 5 Artikeln, sofern mindestens 3 Artikel den
   Schwellenwert erreichen.
+- Jede Nachricht zeigt ihren Relevanz-Score (x/10), BSI-Meldungen mit Stufe zusätzlich
+  ihre Kritikalität. Andere Quellen vergeben keine Stufe; das Briefing erfindet keine.
+- Das Briefing beginnt mit Titel und Datum; Hinweise stehen am Ende.
 - Kritische BSI-Warnungen stehen mit Titel und Link in einem eigenen Block vor den
   Nachrichten. Sie zählen nicht zu den höchstens 5 Artikeln und erscheinen auch bei
   einem LLM-Ausfall.

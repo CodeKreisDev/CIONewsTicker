@@ -84,6 +84,9 @@ Entries that the source labels as advertising (`heise-Angebot:`, `Anzeige:`)
 are skipped as well. An article whose
 summary fails is replaced by the next one and named with its link.
 
+Each article shows its relevance score (x/10) and, for BSI advisories, the
+severity stated by the BSI. Other sources do not state one. Hints come last.
+
 BSI advisories rated `[kritisch]` are listed with title and link in their own
 block above the news, in addition to the up to five articles. They need no LLM
 call and are therefore delivered even if the LLM is down. Warnings that do not

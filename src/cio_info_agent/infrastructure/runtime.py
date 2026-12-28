@@ -192,7 +192,7 @@ class Runtime:
             if status != "bereit":
                 LOG.debug("Briefing for %s has delivery state %s", datum, status)
                 return
-            nachricht = formatiere_briefing(leertext, eintraege, repo.warnungen(datum))
+            nachricht = formatiere_briefing(datum, leertext, eintraege, repo.warnungen(datum))
             if not repo.beanspruche(datum):
                 return
             try:

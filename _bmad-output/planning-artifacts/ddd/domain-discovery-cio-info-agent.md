@@ -65,6 +65,7 @@ Architektur und Code:*
 | **Schwellenwert** | Score-Grenzwert 7; darunter wird verworfen. | Artikel mit Score 6 erscheint nicht im Briefing. |
 | **Briefing** | Das tägliche, kategorisierte Markdown-Dokument aus den Top-Artikeln. | Das Dokument, das der CIO um 07:00 Uhr erhält. |
 | **Kritische BSI-Warnung** | Artikel der Quelle BSI mit der Stufe „[kritisch]" im Titel; steht im eigenen Block des Briefings. | „[NEU] [kritisch] PHP: Schwachstelle". |
+| **Kritikalität** | Stufe, mit der das BSI eine Meldung im Titel kennzeichnet: „kritisch", „hoch", „mittel" oder „niedrig". Andere Quellen vergeben keine. | „[NEU] [hoch] PHP: Schwachstelle" → hoch. |
 | **Kategorie** | „Real Estate & ESG" oder „Enterprise IT & Cyber". | Ein PropTech-Artikel → „Real Estate & ESG". |
 | **Deep Dive** | Interaktiver Befehl für eine vertiefte Zusammenfassung eines Briefing-Artikels. | `"Deep Dive 2"` für Artikel Nr. 2 im heutigen Briefing. |
 | **Whitelisting** | Beschränkung des Bots auf genau eine Telegram-Chat-ID. | Nachrichten von anderen Chat-IDs werden ignoriert. |
@@ -233,6 +234,7 @@ Eingegangen → Bewertet → Verworfen
 
 ### Value Objects
 - **RelevanzScore**: Ganzzahl 1–10 mit Invariante (Wertebereich).
+- **Kritikalität**: Enum „kritisch" / „hoch" / „mittel" / „niedrig", nur bei BSI-Meldungen.
 - **Kategorie**: Enum „Real Estate & ESG" / „Enterprise IT & Cyber".
 - **Quelle**: Name + FeedURL, feste Konfiguration (bestätigt durch Validierung als
   Value Object, nicht Entity).
