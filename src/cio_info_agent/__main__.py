@@ -40,7 +40,7 @@ def starte_bot(runtime: Runtime) -> None:
     application = Application.builder().token(runtime.config.telegram_bot_token).build()
     application.add_handler(MessageHandler(filters.TEXT, erstelle_handler(runtime.config.telegram_chat_id, beantworte)))
     application.add_error_handler(fehler_handler)
-    application.run_polling(allowed_updates=["message"])
+    application.run_polling(allowed_updates=["message"], bootstrap_retries=-1)
 
 
 def main() -> None:

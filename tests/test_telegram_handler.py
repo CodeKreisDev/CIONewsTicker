@@ -3,6 +3,8 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from cio_info_agent.interfaces.telegram_bot.handler import erstelle_handler
 
 
@@ -37,7 +39,6 @@ def test_commands_are_dispatched_and_missing_reference_explained() -> None:
     assert dispatch(123, "private", "Deep Dive 1", lambda ref: f"Antwort {ref}") == ["Antwort 1"]
     assert dispatch(123, "private", "/deepdive@mybot titel", lambda ref: ref) == ["titel"]
     assert "Bitte gib" in dispatch(123, "private", "Deep Dive", lambda ref: ref)[0]
-    assert dispatch(123, "private", "Andere Nachricht", lambda ref: ref) == []
 
 
 def test_failure_returns_explicit_error_and_long_response_is_bounded() -> None:
@@ -51,3 +52,29 @@ def test_failure_returns_explicit_error_and_long_response_is_bounded() -> None:
     result = dispatch(123, "private", "Deep Dive 1", lambda ref: "😀" * 3000)[0]
     assert len(result.encode("utf-16-le")) // 2 <= 4000
     assert "gekürzt" in result
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Deep Dive 1", "deep dive: 1", "Deep Dive:1", "Deep-Dive 1", "DeepDive 1", "/deep_dive 1",
+        "/deepdive 1", "/deepdive@mybot: 1", "/deep_dive@mybot 1",
+    ],
+)
+def test_command_variants_pass_on_the_reference(text: str) -> None:
+    assert dispatch(123, "private", text, lambda ref: f"Antwort {ref}") == ["Antwort 1"]
+
+
+@pytest.mark.parametrize("text", ["Deep Dive:", "/deep_dive"])
+def test_command_without_reference_asks_for_one(text: str) -> None:
+    assert "Bitte gib" in dispatch(123, "private", text, lambda ref: ref)[0]
+
+
+@pytest.mark.parametrize("text", ["/start", "/start@mybot", "Andere Nachricht", "/hilfe", "Deepdiver 1"])
+def test_every_other_message_gets_the_help_text(text: str) -> None:
+    def forbidden(ref):
+        raise AssertionError("Should not be called")
+
+    replies = dispatch(123, "private", text, forbidden)
+    assert len(replies) == 1
+    assert "Sende „Deep Dive 1“" in replies[0]

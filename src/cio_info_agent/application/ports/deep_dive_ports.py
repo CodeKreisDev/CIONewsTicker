@@ -22,6 +22,10 @@ class QuelleNichtGefundenError(ArtikelQuelleError):
     """The article no longer exists at its link (HTTP 404/410)."""
 
 
+class QuelleNichtErreichbarError(ArtikelQuelleError):
+    """The source could not be reached (DNS, connection, TLS or HTTP 5xx failure)."""
+
+
 class QuelleZeitueberschreitungError(ArtikelQuelleError):
     """The source did not answer within the configured timeout."""
 
@@ -31,7 +35,7 @@ class QuellePaywallError(ArtikelQuelleError):
 
 
 class QuelleZugriffVerweigertError(ArtikelQuelleError):
-    """The source refused access (e.g. HTTP 401/403)."""
+    """The source refused access (e.g. HTTP 401/403) or demands consent first."""
 
 
 class QuelleNichtErlaubtError(ArtikelQuelleError):

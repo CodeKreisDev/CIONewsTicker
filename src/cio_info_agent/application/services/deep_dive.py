@@ -17,6 +17,7 @@ from cio_info_agent.application.ports.deep_dive_ports import (
     ArtikelQuelleError,
     ArtikelQuellePort,
     QuelleNichtErlaubtError,
+    QuelleNichtErreichbarError,
     QuelleNichtGefundenError,
     QuelleNichtLesbarError,
     QuellePaywallError,
@@ -34,10 +35,15 @@ from cio_info_agent.domain.artikel.artikel import Artikel
 
 _NUMMER_PATTERN = re.compile(r"^(?:nr\.?\s*|#)?\s*(\d+)\.?$", re.IGNORECASE)
 
+_NUR_BRIEFING_ARTIKEL = "Deep Dives sind nur zu Artikeln aus dem heutigen Briefing möglich."
+
 _QUELLEN_FEHLERTEXTE: dict[type[ArtikelQuelleError], str] = {
     QuelleNichtGefundenError: (
-        "Der Artikel ist unter seinem Link nicht mehr verfügbar (HTTP 404). "
+        "Der Artikel ist unter seinem Link nicht mehr verfügbar. "
         "Ein Deep Dive ist deshalb leider nicht möglich."
+    ),
+    QuelleNichtErreichbarError: (
+        "Die Quelle ist derzeit nicht erreichbar. Bitte versuche es später erneut."
     ),
     QuelleZeitueberschreitungError: (
         "Die Quelle hat nicht rechtzeitig geantwortet. Bitte versuche es später erneut."
@@ -47,7 +53,8 @@ _QUELLEN_FEHLERTEXTE: dict[type[ArtikelQuelleError], str] = {
         "bitte lies ihn direkt über den Link."
     ),
     QuelleZugriffVerweigertError: (
-        "Die Quelle verweigert den Zugriff auf den Artikel. Bitte lies ihn direkt über den Link."
+        "Die Quelle verweigert den Zugriff auf den Artikel oder verlangt zuerst eine "
+        "Zustimmung im Browser. Bitte lies ihn direkt über den Link."
     ),
     QuelleNichtErlaubtError: (
         "Der Link des Artikels verweist auf keine erlaubte öffentliche Adresse und wird "
@@ -102,7 +109,10 @@ class DeepDiveService:
 
         artikel_liste = list(self._repository.artikel_fuer_datum(datum))
         if not artikel_liste:
-            return f"Für den {_datum_text(datum)} liegen keine versendeten Artikel vor."
+            return (
+                f"Für den {_datum_text(datum)} liegen keine versendeten Artikel vor. "
+                f"{_NUR_BRIEFING_ARTIKEL}"
+            )
 
         aufloesung = self._loese_auf(referenz, artikel_liste, datum)
         if aufloesung.artikel is None:
@@ -181,7 +191,7 @@ class DeepDiveService:
         return _Aufloesung(
             meldung=(
                 f"Ich habe im Briefing vom {_datum_text(datum)} keinen passenden Artikel gefunden. "
-                "Bitte nenne die Nummer, den Link oder den exakten Titel."
+                f"Bitte nenne die Nummer, den Link oder den exakten Titel. {_NUR_BRIEFING_ARTIKEL}"
             )
         )
 

@@ -117,3 +117,20 @@ def test_unknown_provider_is_rejected(monkeypatch) -> None:
     monkeypatch.setenv("LLM_PROVIDER", "invalid")
     with pytest.raises(ValueError, match="LLM_PROVIDER"):
         AppConfig.from_env()
+
+
+@pytest.mark.parametrize("name", ["ANTHROPIC_API_KEY", "LLM_PROVIDER"])
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_blank_optional_values_count_as_not_set(monkeypatch, name, blank) -> None:
+    _set_all_env(monkeypatch)
+    monkeypatch.setenv(name, blank)
+    config = AppConfig.from_env()
+    assert config.llm_provider == "openai"
+    assert config.llm_api_key == "dummy-key"
+
+
+def test_blank_provider_still_selects_anthropic_by_its_key(monkeypatch) -> None:
+    _set_all_env(monkeypatch)
+    monkeypatch.setenv("LLM_PROVIDER", " ")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-anthropic-key")
+    assert AppConfig.from_env().llm_provider == "anthropic"

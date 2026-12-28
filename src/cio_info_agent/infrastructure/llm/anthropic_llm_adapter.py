@@ -9,7 +9,7 @@ from cio_info_agent.application.ports.llm_port import (
     LLMAntwortUngueltigError,
     LLMNichtErreichbarError,
 )
-from cio_info_agent.infrastructure.llm.llm_common import LLMAdapterBase
+from cio_info_agent.infrastructure.llm.llm_common import STANDARD_MAX_TOKENS, LLMAdapterBase
 
 
 class AnthropicLLMAdapter(LLMAdapterBase):
@@ -20,11 +20,11 @@ class AnthropicLLMAdapter(LLMAdapterBase):
         self._modell = modell
         self._client = client if client is not None else Anthropic(api_key=api_key, timeout=30, max_retries=1)
 
-    def _text(self, system: str, text: str) -> str:
+    def _text(self, system: str, text: str, max_tokens: int = STANDARD_MAX_TOKENS) -> str:
         try:
             antwort = self._client.messages.create(
                 model=self._modell,
-                max_tokens=1024,
+                max_tokens=max_tokens,
                 system=system,
                 messages=[{"role": "user", "content": text}],
             )

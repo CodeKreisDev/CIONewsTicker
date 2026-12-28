@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+
+import httpx2
 import openai
 import pytest
 
@@ -15,13 +18,14 @@ class _FakeMessage:
 
 
 class _FakeChoice:
-    def __init__(self, content: str) -> None:
+    def __init__(self, content: str, finish_reason: str) -> None:
         self.message = _FakeMessage(content)
+        self.finish_reason = finish_reason
 
 
 class _FakeResponse:
-    def __init__(self, content: str, leere_choices: bool = False) -> None:
-        self.choices = [] if leere_choices else [_FakeChoice(content)]
+    def __init__(self, content: str, leere_choices: bool = False, finish_reason: str = "stop") -> None:
+        self.choices = [] if leere_choices else [_FakeChoice(content, finish_reason)]
 
 
 class _FakeCompletions:
@@ -30,17 +34,23 @@ class _FakeCompletions:
         content: str | None = None,
         exception: Exception | None = None,
         leere_choices: bool = False,
+        finish_reason: str = "stop",
     ) -> None:
         self._content = content
         self._exception = exception
         self._leere_choices = leere_choices
+        self._finish_reason = finish_reason
         self.letzter_aufruf: dict | None = None
 
-    def create(self, model: str, messages: list[dict]) -> _FakeResponse:
-        self.letzter_aufruf = {"model": model, "messages": messages}
+    def create(self, model: str, messages: list[dict], max_completion_tokens: int) -> _FakeResponse:
+        self.letzter_aufruf = {
+            "model": model, "messages": messages, "max_completion_tokens": max_completion_tokens,
+        }
         if self._exception is not None:
             raise self._exception
-        return _FakeResponse(self._content or "", leere_choices=self._leere_choices)
+        return _FakeResponse(
+            self._content or "", leere_choices=self._leere_choices, finish_reason=self._finish_reason,
+        )
 
 
 class _FakeChat:
@@ -54,8 +64,11 @@ class _FakeClient:
         content: str | None = None,
         exception: Exception | None = None,
         leere_choices: bool = False,
+        finish_reason: str = "stop",
     ) -> None:
-        self.completions = _FakeCompletions(content=content, exception=exception, leere_choices=leere_choices)
+        self.completions = _FakeCompletions(
+            content=content, exception=exception, leere_choices=leere_choices, finish_reason=finish_reason,
+        )
         self.chat = _FakeChat(self.completions)
 
 
@@ -155,3 +168,60 @@ def test_deep_dive_passes_public_source_to_llm() -> None:
     adapter = OpenAILLMAdapter(api_key="unused", client=client)
     assert adapter.vertiefe("Titel", "Öffentlicher Quelltext") == "Vertiefung"
     assert "Öffentlicher Quelltext" in client.completions.letzter_aufruf["messages"][1]["content"]
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "content_filter"])
+def test_incomplete_response_is_rejected(finish_reason: str) -> None:
+    client = _FakeClient(content="Abgebrochene Vertief", finish_reason=finish_reason)
+    with pytest.raises(LLMAntwortUngueltigError):
+        OpenAILLMAdapter(api_key="unused", client=client).vertiefe("Titel", "Text")
+
+
+def test_deep_dive_gets_a_larger_output_limit_than_scoring() -> None:
+    client = _FakeClient(content="8")
+    adapter = OpenAILLMAdapter(api_key="unused", client=client)
+
+    adapter.bewerte_relevanz("Titel", "Text")
+    limit_scoring = client.completions.letzter_aufruf["max_completion_tokens"]
+    adapter.vertiefe("Titel", "Text")
+    limit_deep_dive = client.completions.letzter_aufruf["max_completion_tokens"]
+
+    assert limit_scoring > 1024  # reasoning tokens count against the limit as well
+    assert limit_deep_dive - limit_scoring == 3000 - 1024
+
+
+def test_default_client_allows_time_for_long_answers() -> None:
+    client = OpenAILLMAdapter(api_key="unused")._client
+    try:
+        assert client.timeout == 60
+        assert client.max_retries == 1
+    finally:
+        client.close()
+
+
+def test_real_sdk_sends_default_model_and_token_limit_through_mock_transport() -> None:
+    anfragen: list[dict] = []
+
+    def handle(request):
+        assert request.url.path == "/v1/chat/completions"
+        anfragen.append(json.loads(request.content))
+        return httpx2.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "gpt-5.6-luna",
+                "choices": [
+                    {"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "8"}},
+                ],
+            },
+        )
+
+    with httpx2.Client(transport=httpx2.MockTransport(handle)) as http:
+        client = openai.OpenAI(api_key="test-key", http_client=http)
+        assert OpenAILLMAdapter("unused", client=client).bewerte_relevanz("Titel", "Text") == 8
+
+    assert anfragen[0]["model"] == "gpt-5.6-luna"
+    assert anfragen[0]["max_completion_tokens"] > 1024
+    assert "max_tokens" not in anfragen[0]

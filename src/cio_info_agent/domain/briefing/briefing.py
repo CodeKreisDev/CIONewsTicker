@@ -8,6 +8,9 @@ from enum import Enum
 
 from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 
+MAX_ARTIKEL = 5
+MAX_ZUSAMMENFASSUNG_ZEICHEN = 300
+
 
 class Kategorie(str, Enum):
     REAL_ESTATE_ESG = "Real Estate & ESG"
@@ -23,8 +26,10 @@ class BriefingPosition:
     def __post_init__(self) -> None:
         if not isinstance(self.kategorie, Kategorie):
             raise ValueError("Invalid briefing category.")
-        if not self.zusammenfassung.strip() or len(self.zusammenfassung) > 400:
-            raise ValueError("Briefing summary must contain 1 to 400 characters.")
+        if not self.zusammenfassung.strip() or len(self.zusammenfassung) > MAX_ZUSAMMENFASSUNG_ZEICHEN:
+            raise ValueError(
+                f"Briefing summary must contain 1 to {MAX_ZUSAMMENFASSUNG_ZEICHEN} characters."
+            )
 
 
 @dataclass(frozen=True)
@@ -34,8 +39,8 @@ class Briefing:
     leertext: str
 
     def __post_init__(self) -> None:
-        if len(self.positionen) > 5:
-            raise ValueError("A briefing must contain at most five articles.")
+        if len(self.positionen) > MAX_ARTIKEL:
+            raise ValueError(f"A briefing must contain at most {MAX_ARTIKEL} articles.")
         if len({position.artikel_id for position in self.positionen}) != len(self.positionen):
             raise ValueError("A briefing cannot contain duplicate article IDs.")
         if not self.positionen and not self.leertext.strip():

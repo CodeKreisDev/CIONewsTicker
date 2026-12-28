@@ -4,6 +4,9 @@ import asyncio
 from datetime import datetime
 from types import SimpleNamespace
 
+from telegram import Chat, MessageEntity, Update
+from telegram import Message as TelegramMessage
+
 import cio_info_agent.__main__ as main
 from cio_info_agent.application.services.briefing_service import BriefingService
 from cio_info_agent.domain.artikel.artikel import Artikel
@@ -59,6 +62,7 @@ def test_bot_resolves_a_sent_briefing_article_and_calls_source_and_llm(tmp_path,
 
         def run_polling(self, **kwargs):
             assert kwargs["allowed_updates"] == ["message"]
+            assert kwargs["bootstrap_retries"] == -1
 
     application = FakeApplication()
 
@@ -73,6 +77,13 @@ def test_bot_resolves_a_sent_briefing_article_and_calls_source_and_llm(tmp_path,
     monkeypatch.setattr(main, "HttpArtikelQuelle", Source)
     monkeypatch.setattr(Runtime, "erstelle_llm", lambda self: LLM())
     main.starte_bot(Runtime(AppConfig("token", "123", "key"), db, "fake"))
+
+    # Slash commands must reach the handler as well; Telegram marks them as commands.
+    befehl = Update(1, message=TelegramMessage(
+        1, now, Chat(123, "private"), text="/deepdive 1",
+        entities=[MessageEntity(MessageEntity.BOT_COMMAND, 0, 9)],
+    ))
+    assert application.handler.check_update(befehl)
 
     class Message:
         text = "Deep Dive 1"

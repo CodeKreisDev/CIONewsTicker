@@ -31,3 +31,9 @@ def test_briefing_position_rejects_invalid_category_and_summary() -> None:
         BriefingPosition(ArtikelId("1"), "unknown", "Text")
     with pytest.raises(ValueError):
         BriefingPosition(ArtikelId("1"), Kategorie.REAL_ESTATE_ESG, " ")
+
+
+def test_briefing_summary_is_limited_to_300_characters() -> None:
+    assert BriefingPosition(ArtikelId("1"), Kategorie.REAL_ESTATE_ESG, "x" * 300)
+    with pytest.raises(ValueError, match="300"):
+        BriefingPosition(ArtikelId("1"), Kategorie.REAL_ESTATE_ESG, "x" * 301)

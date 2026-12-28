@@ -9,6 +9,7 @@ import pytest
 from cio_info_agent.application.ports.deep_dive_ports import (
     ArtikelQuelleError,
     QuelleNichtErlaubtError,
+    QuelleNichtErreichbarError,
     QuelleNichtGefundenError,
     QuelleNichtLesbarError,
     QuellePaywallError,
@@ -22,6 +23,7 @@ from cio_info_agent.domain.artikel.quelle import Quelle
 
 _DATUM = date(2026, 11, 28)
 _NOW = datetime(2026, 11, 28, 5, 0, tzinfo=timezone.utc)
+_NUR_BRIEFING_ARTIKEL = "Deep Dives sind nur zu Artikeln aus dem heutigen Briefing möglich."
 
 
 def _artikel(titel: str, link: str) -> Artikel:
@@ -164,6 +166,7 @@ def test_unbekannte_referenz_wird_abgelehnt() -> None:
     antwort = service.beantworte("Quantencomputing", _DATUM)
 
     assert "keinen passenden Artikel" in antwort
+    assert _NUR_BRIEFING_ARTIKEL in antwort
     assert source.geladene_links == []
 
 
@@ -171,7 +174,9 @@ def test_teiltitel_und_fremder_link_gelten_nicht_als_treffer() -> None:
     service, _, source, _ = _service()
 
     assert "keinen passenden Artikel" in service.beantworte("BSI warnt", _DATUM)
-    assert "keinen passenden Artikel" in service.beantworte("https://example.com/x", _DATUM)
+    antwort = service.beantworte("https://example.com/x", _DATUM)
+    assert "keinen passenden Artikel" in antwort
+    assert _NUR_BRIEFING_ARTIKEL in antwort
     assert source.geladene_links == []
 
 
@@ -189,17 +194,19 @@ def test_tag_ohne_versendete_artikel() -> None:
 
     antwort = service.beantworte("1", _DATUM)
 
-    assert antwort == "Für den 28.11.2026 liegen keine versendeten Artikel vor."
+    assert antwort == f"Für den 28.11.2026 liegen keine versendeten Artikel vor. {_NUR_BRIEFING_ARTIKEL}"
     assert source.geladene_links == []
 
 
 @pytest.mark.parametrize(
     ("fehler", "erwartet"),
     [
-        (QuelleNichtGefundenError("404"), "nicht mehr verfügbar (HTTP 404)"),
+        (QuelleNichtGefundenError("404"), "nicht mehr verfügbar. "),
+        (QuelleNichtErreichbarError("dns"), "Die Quelle ist derzeit nicht erreichbar."),
         (QuelleZeitueberschreitungError("timeout"), "nicht rechtzeitig geantwortet"),
         (QuellePaywallError("paywall"), "Bezahlschranke"),
         (QuelleZugriffVerweigertError("403"), "verweigert den Zugriff"),
+        (QuelleZugriffVerweigertError("consent"), "Zustimmung im Browser"),
         (QuelleNichtErlaubtError("privat"), "keine erlaubte öffentliche Adresse"),
         (QuelleNichtLesbarError("pdf"), "nicht als lesbarer Text"),
         (ArtikelQuelleError("sonstiges"), "konnte nicht geladen werden"),

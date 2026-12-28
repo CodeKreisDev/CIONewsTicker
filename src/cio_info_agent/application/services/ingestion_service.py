@@ -12,7 +12,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import logging
-from collections.abc import Callable
 
 from cio_info_agent.application.ports.artikel_repository_port import (
     ArtikelRepositoryPort,
@@ -42,15 +41,13 @@ class IngestionService:
         feed_port: FeedPort,
         repository: ArtikelRepositoryPort,
         quellen_feed_urls: dict[Quelle, str],
-        wiederaufnahme: Callable[[ArtikelId, datetime], Artikel | None] | None = None,
     ) -> None:
         self._feed_port = feed_port
         self._repository = repository
         self._quellen_feed_urls = quellen_feed_urls
-        self._wiederaufnahme = wiederaufnahme
 
     def ingestiere_alle_quellen(self) -> IngestionErgebnis:
-        """Ingest new Artikel from every configured source.
+        """Ingest new, recent Artikel from every configured source.
 
         A source that cannot be read is recorded in
         `IngestionErgebnis.fehlgeschlagene_quellen` and does not prevent the
@@ -58,6 +55,9 @@ class IngestionService:
         """
         neue_artikel: list[Artikel] = []
         fehlgeschlagene_quellen: list[Quelle] = []
+        # One timestamp per run: the order of the entries within a feed must
+        # not influence the ranking by ingestion time.
+        jetzt = datetime.now(timezone.utc)
 
         for quelle, feed_url in self._quellen_feed_urls.items():
             try:
@@ -80,13 +80,8 @@ class IngestionService:
 
                 artikel_id = ArtikelId.von_quelle_und_link(quelle, eintrag.link)
                 if self._repository.existiert(artikel_id):
-                    if self._wiederaufnahme is not None:
-                        erneut = self._wiederaufnahme(artikel_id, datetime.now(timezone.utc))
-                        if erneut is not None:
-                            neue_artikel.append(erneut)
                     continue
 
-                jetzt = datetime.now(timezone.utc)
                 artikel = Artikel.eingegangen(
                     quelle=quelle,
                     link=eintrag.link,
@@ -95,6 +90,8 @@ class IngestionService:
                     eingegangen_am=jetzt,
                     beschreibung=eintrag.beschreibung,
                 )
+                if artikel.ist_veraltet():
+                    continue
                 self._repository.speichere(artikel)
                 neue_artikel.append(artikel)
 

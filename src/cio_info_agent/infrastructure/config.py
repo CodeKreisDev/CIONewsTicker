@@ -27,6 +27,11 @@ def _require_env(name: str) -> str:
     return value
 
 
+def optional_env(name: str) -> str:
+    """Return the stripped value; a blank variable counts as not set."""
+    return os.environ.get(name, "").strip()
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Immutable application configuration loaded from environment variables.
@@ -51,10 +56,9 @@ class AppConfig:
         chat_id = _require_env("TELEGRAM_CHAT_ID").strip()
         if not chat_id.isascii() or not chat_id.isdigit() or int(chat_id) <= 0:
             raise ValueError("TELEGRAM_CHAT_ID must be a positive numeric private chat ID.")
-        provider = os.environ.get("LLM_PROVIDER")
-        if provider is None:
-            provider = "anthropic" if "ANTHROPIC_API_KEY" in os.environ else "openai"
-        provider = provider.strip().lower()
+        provider = optional_env("LLM_PROVIDER").lower()
+        if not provider:
+            provider = "anthropic" if optional_env("ANTHROPIC_API_KEY") else "openai"
         if provider not in ("anthropic", "openai"):
             raise ValueError("LLM_PROVIDER must be 'anthropic' or 'openai'.")
         return cls(

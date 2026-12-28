@@ -23,7 +23,7 @@ uv sync
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude |
 
 Set these in the process environment or in a `.env` file in the working
-directory. Both commands load that file without overwriting existing process
+directory (copy `.env.example`). Both commands load that file without overwriting existing process
 environment variables; it is ignored by Git and must never be committed.
 A missing or blank value fails fast with `MissingConfigError`; the chat ID
 must be the positive numeric ID of the CIO's private Telegram chat, not a group.
@@ -34,7 +34,7 @@ Optional environment variables:
 |----------|---------|---------|
 | `CIO_DB_PATH` | `data/cionews.db` | Shared SQLite database path |
 | `LLM_PROVIDER` | automatic | `anthropic` or `openai`; defaults to Anthropic when `ANTHROPIC_API_KEY` is present, otherwise OpenAI |
-| `LLM_MODEL` | `claude-haiku-4-5` for Anthropic; `gpt-4o-mini` for OpenAI | Provider model for scoring and summaries |
+| `LLM_MODEL` | `claude-haiku-4-5` for Anthropic; `gpt-5.6-luna` for OpenAI | Provider model for scoring and summaries |
 | `LLM_API_KEY` | — | OpenAI API key, required only for the OpenAI provider |
 
 Use the same database and environment in both processes. Configure a model
@@ -51,35 +51,55 @@ uv run python -m cio_info_agent scheduler
 uv run python -m cio_info_agent bot
 ```
 
-The scheduler fetches feeds at 04:00 and delivers Monday–Friday at 07:00
-Europe/Berlin; public holidays are not excluded. If preparation failed, it
-tries again at 06:45. On startup between 04:00 and 07:00 on a weekday it
-catches up preparation; after 07:00 it immediately delivers the prepared
-briefing or a technical failure notice if none is available. The bot uses Telegram long polling,
-not a webhook. Configure the operating system to restart both processes after
-failure or reboot. Run only one scheduler and one bot listener.
+All times are Europe/Berlin; public holidays are not excluded.
+
+| Time | What happens |
+|------|--------------|
+| every odd hour at :30, daily | Feeds are read and stored, without any LLM call. Some feeds only cover a few hours. |
+| 04:00 | Feeds are read, new articles are scored and the briefing is prepared (Monday–Friday). |
+| 06:45, Monday–Friday | Second attempt if 04:00 stored no briefing, for example because all feeds or the LLM were down. |
+| 07:00, Monday–Friday | Delivery. If no briefing exists yet, it is prepared first; if that fails, a technical failure notice is sent instead. |
+| every 5 minutes until 23:55 | Delivery is repeated only if Telegram certainly did not accept the message. Otherwise nothing happens. |
+
+If the scheduler starts late, it catches up the preparation or the delivery of
+the current weekday. The bot uses Telegram long polling, not a webhook.
+Configure the operating system to restart both processes after failure or
+reboot. Run only one scheduler and one bot listener.
 
 The CIO can send `Deep Dive 1`, `Deep Dive <exact title>`, or
 `Deep Dive <article URL>` for an article in the current day's delivered
 briefing. `/deepdive 1` is also supported. Requests from other chats are
 ignored. A message explains an inaccessible source instead of bypassing a
-paywall.
+paywall. BSI and Golem pages currently provide no readable article text, so a
+Deep Dive on them returns an explanation and the link.
 
 SQLite is used in WAL mode. Back up the database and monitor process logs.
 Feed failures and incomplete scoring are logged and noted in the briefing. If all feeds fail, the
 daily message explicitly says so. If synthesis fails, the scheduler sends a
 technical failure notice rather than reporting a successful empty result.
-Articles already delivered are eligible for a new ingestion and scoring
-cycle only when they reappear in a feed at least 24 hours after delivery;
-briefings that are prepared or whose delivery is uncertain also block
-re-ingestion.
-Telegram delivery errors may be ambiguous: the remote service might have
-accepted a message despite a timeout. In that case the briefing stays in
-`versand_laeuft` and is **not automatically resent**, to avoid duplicates.
-Inspect Telegram and the logs before deciding on manual recovery. A stopped
-host, Telegram outage or missing credentials can still prevent delivery;
-the application cannot guarantee delivery through an unavailable external
-service.
+A delivered link is never sent again. New feed entries published more than
+three days ago are skipped; entries without a date are kept. An article whose
+summary fails is replaced by the next one and named with its link.
+
+A stopped host, a Telegram outage lasting all day or missing credentials can
+still prevent delivery.
+
+### Uncertain delivery
+
+After a timeout, Telegram may or may not have accepted the message. The
+briefing then stays in `versand_laeuft` and is **not resent automatically**, to
+avoid duplicates. Check the Telegram chat, back up the database, and run one of
+these statements against it with your SQLite tool (adjust the date):
+
+```sql
+-- The message did not arrive: send it again within five minutes (same day only)
+UPDATE briefing SET status = 'bereit'
+WHERE datum = '2026-12-28' AND status = 'versand_laeuft';
+
+-- The message arrived: mark it as delivered
+UPDATE briefing SET status = 'versendet', versendet_am = strftime('%Y-%m-%dT%H:%M:%S+00:00', 'now')
+WHERE datum = '2026-12-28' AND status = 'versand_laeuft';
+```
 
 Never put tokens or API keys in the repository or service logs.
 

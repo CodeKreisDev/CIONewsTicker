@@ -19,7 +19,7 @@ class LLMNichtErreichbarError(RuntimeError):
 
 
 class LLMAntwortUngueltigError(RuntimeError):
-    """Raised when the LLM responded, but not with a parseable 1-10 score.
+    """Raised when the LLM responded, but the answer is incomplete or unusable.
 
     Handled the same way as LLMNichtErreichbarError by the caller: the
     Artikel in question is simply not scored this run, nothing crashes.
@@ -40,7 +40,14 @@ class LLMPort(Protocol):
         ...
 
     def fasse_zusammen(self, titel: str, beschreibung: str) -> tuple[str, str]:
-        """Return a category and a short German briefing summary."""
+        """Return a category and a German briefing summary of at most 300 characters.
+
+        Longer provider answers are shortened, not rejected.
+
+        Raises:
+            LLMNichtErreichbarError: if the provider could not be reached.
+            LLMAntwortUngueltigError: if the answer holds no JSON object with both texts.
+        """
         ...
 
     def vertiefe(self, titel: str, text: str) -> str:

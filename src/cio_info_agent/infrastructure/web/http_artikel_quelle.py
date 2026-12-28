@@ -14,7 +14,9 @@ Safety properties (SSRF hardening):
   bodies are refused, and only HTML content types are accepted.
 
 Paywalls are never bypassed: no cookies, no crawler user agents, no archive
-services. A recognisable paywall is reported as QuellePaywallError.
+services. A recognisable paywall is reported as QuellePaywallError. Consent
+pages are not bypassed either: a redirect to one is reported as
+QuelleZugriffVerweigertError without loading it.
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 from cio_info_agent.application.ports.deep_dive_ports import (
     QuelleNichtErlaubtError,
+    QuelleNichtErreichbarError,
     QuelleNichtGefundenError,
     QuelleNichtLesbarError,
     QuellePaywallError,
@@ -49,12 +52,19 @@ _WEITERLEITUNGS_STATUS = {301, 302, 303, 307, 308}
 _HTML_TYPEN = {"text/html", "application/xhtml+xml"}
 _LESE_BLOCK_BYTES = 64 * 1024
 _KURZER_TEXT_ZEICHEN = 1500
+_ZUSTIMMUNGS_PFADE = ("/zustimmung/", "/consent")
+# IPv4-compatible and NAT64 addresses embed an IPv4 address that may be internal.
+_IPV6_MIT_EINGEBETTETER_IPV4 = (
+    ipaddress.IPv6Network("::/96"),
+    ipaddress.IPv6Network("64:ff9b::/96"),
+)
 
 _STANDARD_USER_AGENT = "CIOInfoAgent/0.1 (+deep-dive; respects paywalls)"
 
 _STARKES_PAYWALL_SIGNAL = re.compile(
     r"""(["']?isAccessibleForFree["']?\s*[:=]\s*["']?false)"""
-    r"""|(itemprop\s*=\s*["']isAccessibleForFree["'][^>]*content\s*=\s*["']false)""",
+    r"""|(itemprop\s*=\s*["']isAccessibleForFree["'][^>]*content\s*=\s*["']false)"""
+    r"""|(content\s*=\s*["']false["'][^>]*itemprop\s*=\s*["']isAccessibleForFree)""",
     re.IGNORECASE,
 )
 _SCHWACHES_PAYWALL_MARKUP = re.compile(
@@ -76,7 +86,7 @@ _PAYWALL_PHRASEN = (
 
 _UEBERSPRUNGENE_TAGS = {
     "script", "style", "noscript", "template", "svg", "nav", "header",
-    "footer", "aside", "form", "button", "iframe", "select", "option",
+    "footer", "aside", "button", "iframe", "select",
 }
 _BLOCK_TAGS = {
     "p", "div", "section", "article", "main", "br", "li", "ul", "ol",
@@ -121,6 +131,10 @@ def _ist_oeffentliche_adresse(ip_text: str) -> bool:
         return False
     if isinstance(adresse, ipaddress.IPv6Address) and adresse.ipv4_mapped is not None:
         adresse = adresse.ipv4_mapped
+    if isinstance(adresse, ipaddress.IPv6Address) and (
+        adresse.is_site_local or any(adresse in netz for netz in _IPV6_MIT_EINGEBETTETER_IPV4)
+    ):
+        return False
     return adresse.is_global and not adresse.is_multicast
 
 
@@ -198,9 +212,10 @@ class HttpArtikelQuelle:
         self,
         *,
         timeout_sekunden: float = 10.0,
-        max_bytes: int = 2_000_000,
+        max_bytes: int = 8_000_000,
         max_weiterleitungen: int = 5,
         max_text_zeichen: int = 20_000,
+        min_text_zeichen: int = 200,
         user_agent: str = _STANDARD_USER_AGENT,
         resolver: Resolver | None = None,
         verbinder: Verbinder | None = None,
@@ -208,10 +223,13 @@ class HttpArtikelQuelle:
     ) -> None:
         if timeout_sekunden <= 0 or max_bytes <= 0 or max_weiterleitungen < 0 or max_text_zeichen <= 0:
             raise ValueError("Timeout, Größen- und Weiterleitungslimits müssen positiv sein.")
+        if min_text_zeichen < 0:
+            raise ValueError("Die Mindestlänge des Textes darf nicht negativ sein.")
         self._timeout = timeout_sekunden
         self._max_bytes = max_bytes
         self._max_weiterleitungen = max_weiterleitungen
         self._max_text_zeichen = max_text_zeichen
+        self._min_text_zeichen = min_text_zeichen
         self._user_agent = user_agent
         self._resolver = resolver or _standard_resolver
         self._verbinder = verbinder or _standard_verbinder_fabrik(
@@ -227,6 +245,10 @@ class HttpArtikelQuelle:
             schema, host, port, pfad = self._pruefe_url(url)
             if vorheriges_schema == "https" and schema != "https":
                 raise QuelleNichtErlaubtError("Weiterleitung von https auf http ist nicht erlaubt.")
+            # A path the briefing link itself contains is an article about the topic.
+            ziel_pfad = pfad.split("?", 1)[0].lower()
+            if any(teil in ziel_pfad and teil not in link.lower() for teil in _ZUSTIMMUNGS_PFADE):
+                raise QuelleZugriffVerweigertError("Die Quelle verlangt zuerst eine Zustimmung.")
             ip = self._sichere_ip(host, port)
 
             verbindung = self._verbinder(schema, host, port, ip, self._restzeit(frist))
@@ -251,7 +273,10 @@ class HttpArtikelQuelle:
                         ziel = antwort.getheader("Location")
                         if not ziel:
                             raise QuelleNichtLesbarError("Weiterleitung ohne Ziel.")
-                        url = urljoin(url, ziel.strip())
+                        try:
+                            url = urljoin(url, ziel.strip())
+                        except ValueError as fehler:
+                            raise QuelleNichtErlaubtError("Weiterleitungsziel ist ungültig.") from fehler
                         vorheriges_schema = schema
                         continue
 
@@ -260,17 +285,18 @@ class HttpArtikelQuelle:
                 except (socket.timeout, TimeoutError) as fehler:
                     raise QuelleZeitueberschreitungError("Zeitüberschreitung beim Abruf.") from fehler
                 except ssl.SSLError as fehler:
-                    raise QuelleNichtLesbarError("TLS-Fehler beim Abruf.") from fehler
+                    raise QuelleNichtErreichbarError("TLS-Fehler beim Abruf.") from fehler
                 except (http.client.HTTPException, OSError) as fehler:
-                    raise QuelleNichtLesbarError(f"Verbindungsfehler: {fehler}") from fehler
+                    raise QuelleNichtErreichbarError(f"Verbindungsfehler: {fehler}") from fehler
             finally:
                 verbindung.close()
 
             text = extrahiere_text(html)
             if ist_paywall(html, text):
                 raise QuellePaywallError("Artikel liegt hinter einer Bezahlschranke.")
-            if not text:
-                raise QuelleNichtLesbarError("Kein lesbarer Text gefunden.")
+            # Pages that build their content with JavaScript only yield a few words.
+            if not text or len(text) < self._min_text_zeichen:
+                raise QuelleNichtLesbarError("Kein ausreichender lesbarer Text gefunden.")
             return text[: self._max_text_zeichen]
 
         raise QuelleNichtLesbarError("Zu viele Weiterleitungen.")
@@ -304,9 +330,9 @@ class HttpArtikelQuelle:
         try:
             adressen = self._resolver(host, port)
         except (OSError, UnicodeError) as fehler:
-            raise QuelleNichtLesbarError("Host konnte nicht aufgelöst werden.") from fehler
+            raise QuelleNichtErreichbarError("Host konnte nicht aufgelöst werden.") from fehler
         if not adressen:
-            raise QuelleNichtLesbarError("Host konnte nicht aufgelöst werden.")
+            raise QuelleNichtErreichbarError("Host konnte nicht aufgelöst werden.")
         if not all(_ist_oeffentliche_adresse(adresse) for adresse in adressen):
             raise QuelleNichtErlaubtError("Private oder lokale Adressen sind nicht erlaubt.")
         return adressen[0]
@@ -323,6 +349,8 @@ class HttpArtikelQuelle:
             raise QuelleZugriffVerweigertError(f"HTTP {status}")
         if status in (408, 504):
             raise QuelleZeitueberschreitungError(f"HTTP {status}")
+        if status >= 500:
+            raise QuelleNichtErreichbarError(f"HTTP {status}")
         raise QuelleNichtLesbarError(f"HTTP {status}")
 
     def _lies_html(self, antwort: http.client.HTTPResponse, frist: float) -> str:

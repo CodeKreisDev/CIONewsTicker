@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from cio_info_agent.application.ports.feed_port import FeedEintrag, FeedNichtErreichbarError
 from cio_info_agent.application.services.ingestion_service import IngestionService
@@ -75,7 +75,7 @@ def test_new_entries_are_stored_as_eingegangen() -> None:
     eintrag = FeedEintrag(
         link="https://example.com/new",
         titel="New article",
-        veroeffentlicht_am=datetime(2026, 10, 23, tzinfo=timezone.utc),
+        veroeffentlicht_am=datetime.now(timezone.utc) - timedelta(hours=1),
         beschreibung="A description from the feed.",
     )
     feed_port = FakeFeedPort(eintraege_je_url={ALLE_QUELLEN_URLS[Quelle.CIO_COM]: [eintrag]})
@@ -174,18 +174,27 @@ def test_unsafe_article_links_are_skipped_without_blocking_valid_entries() -> No
     assert [a.titel for a in result.neue_artikel] == ["Valid"]
 
 
-def test_reingestion_invokes_dedup_policy_for_known_article() -> None:
-    entry = FeedEintrag(link="https://example.com/known", titel="Known", veroeffentlicht_am=None)
-    feed = FakeFeedPort(eintraege_je_url={ALLE_QUELLEN_URLS[Quelle.CIO_COM]: [entry]})
+def test_only_recent_or_undated_new_entries_are_stored() -> None:
+    now = datetime.now(timezone.utc)
+    entries = [
+        FeedEintrag("https://example.com/1", "One day", now - timedelta(days=1)),
+        FeedEintrag("https://example.com/2", "Almost three days", now - timedelta(days=3, minutes=-1)),
+        FeedEintrag("https://example.com/3", "Over three days", now - timedelta(days=3, minutes=1)),
+        FeedEintrag("https://example.com/4", "Ten days", now - timedelta(days=10)),
+        FeedEintrag("https://example.com/5", "Undated", None),
+    ]
+    feed = FakeFeedPort(eintraege_je_url={ALLE_QUELLEN_URLS[Quelle.CIO_COM]: entries})
     repository = FakeArtikelRepository()
-    initial = IngestionService(feed, repository, ALLE_QUELLEN_URLS).ingestiere_alle_quellen()
-    calls = []
+    result = IngestionService(feed, repository, ALLE_QUELLEN_URLS).ingestiere_alle_quellen()
+    assert [a.titel for a in result.neue_artikel] == ["One day", "Almost three days", "Undated"]
+    assert not repository.existiert(ArtikelId.von_quelle_und_link(Quelle.CIO_COM, "https://example.com/4"))
 
-    def reopen(artikel_id, now):
-        calls.append((artikel_id, now))
-        return initial.neue_artikel[0]
 
-    result = IngestionService(feed, repository, ALLE_QUELLEN_URLS, reopen).ingestiere_alle_quellen()
-    assert result.neue_artikel == initial.neue_artikel
-    assert calls[0][0] == initial.neue_artikel[0].id
-    assert calls[0][1].tzinfo is not None
+def test_all_articles_of_one_run_share_the_ingestion_time() -> None:
+    feed = FakeFeedPort(eintraege_je_url={
+        url: [FeedEintrag(f"{url}/{i}", str(i), None) for i in range(3)]
+        for url in ALLE_QUELLEN_URLS.values()
+    })
+    result = IngestionService(feed, FakeArtikelRepository(), ALLE_QUELLEN_URLS).ingestiere_alle_quellen()
+    assert len(result.neue_artikel) == 21
+    assert len({a.eingegangen_am for a in result.neue_artikel}) == 1

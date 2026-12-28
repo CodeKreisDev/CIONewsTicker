@@ -14,7 +14,10 @@ from cio_info_agent.application.services.briefing_format import begrenze_utf16
 from cio_info_agent.interfaces.telegram_bot.access_control import is_whitelisted
 
 LOG = logging.getLogger(__name__)
-_COMMAND = re.compile(r"^(?:deep\s+dive|/deepdive(?:@\w+)?)(?:\s+(.*))?$", re.IGNORECASE | re.DOTALL)
+_COMMAND = re.compile(
+    r"/?deep[\s_-]*dive(?:@\w+)?(?:(?:\s*:\s*|\s+)(.*))?", re.IGNORECASE | re.DOTALL,
+)
+_HILFETEXT = "Sende „Deep Dive 1“, einen Titel oder einen Link aus dem heutigen Briefing."
 
 
 def erstelle_handler(
@@ -30,11 +33,9 @@ def erstelle_handler(
             LOG.info("Ignored unauthorised or non-private Telegram update")
             return
         text = (message.text or "").strip()
-        if text.lower().split("@", 1)[0] == "/start":
-            await message.reply_text("Sende „Deep Dive 1“, einen Titel oder einen Link aus dem heutigen Briefing.")
-            return
         match = _COMMAND.fullmatch(text)
         if match is None:
+            await message.reply_text(_HILFETEXT)
             return
         referenz = (match.group(1) or "").strip()
         if not referenz:

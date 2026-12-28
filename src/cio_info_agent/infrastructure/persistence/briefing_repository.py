@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timezone
 
 from cio_info_agent.application.services.briefing_service import BriefingEintrag
 from cio_info_agent.domain.artikel.artikel import Artikel
@@ -49,7 +49,8 @@ class BriefingRepository:
     def erstelle(
         self, datum: date, eintraege: list[BriefingEintrag],
         nicht_ausgewaehlt: tuple[Artikel, ...], leertext: str,
-    ) -> None:
+    ) -> bool:
+        """Store the briefing atomically; the first one stored for a date wins."""
         briefing = Briefing(
             datum,
             tuple(
@@ -59,10 +60,12 @@ class BriefingRepository:
             leertext,
         )
         with self._connection:
-            self._connection.execute(
-                "INSERT INTO briefing (datum, leertext) VALUES (?, ?)",
+            cursor = self._connection.execute(
+                "INSERT INTO briefing (datum, leertext) VALUES (?, ?) ON CONFLICT (datum) DO NOTHING",
                 (briefing.datum.isoformat(), briefing.leertext),
             )
+            if cursor.rowcount == 0:
+                return False
             for position, eintrag in enumerate(eintraege, 1):
                 self._transition(eintrag.artikel)
                 self._connection.execute(
@@ -72,6 +75,7 @@ class BriefingRepository:
                 )
             for artikel in nicht_ausgewaehlt:
                 self._transition(artikel)
+        return True
 
     def _transition(self, artikel: Artikel) -> None:
         cursor = self._connection.execute(
@@ -107,6 +111,16 @@ class BriefingRepository:
             )
             return cursor.rowcount == 1
 
+    def freigeben(self, datum: date) -> None:
+        """Release a claimed briefing that was certainly not delivered."""
+        with self._connection:
+            cursor = self._connection.execute(
+                "UPDATE briefing SET status = 'bereit' WHERE datum = ? AND status = 'versand_laeuft'",
+                (datum.isoformat(),),
+            )
+            if cursor.rowcount != 1:
+                raise RuntimeError("Briefing is not being delivered.")
+
     def versendet(self, datum: date, zeitpunkt: datetime) -> None:
         if zeitpunkt.tzinfo is None:
             raise ValueError("Delivery time must be timezone-aware.")
@@ -120,48 +134,8 @@ class BriefingRepository:
                 raise RuntimeError("Briefing is not being delivered.")
 
     def artikel_fuer_datum(self, datum: date) -> list[Artikel]:
+        # An uncertain delivery may have arrived, so its articles count as sent.
         briefing = self.lade(datum)
-        if briefing is None or briefing[0] != "versendet":
+        if briefing is None or briefing[0] not in ("versendet", "versand_laeuft"):
             return []
         return [eintrag.artikel for eintrag in briefing[2]]
-
-    def bereits_gemeldet(self, artikel: Artikel, zeitpunkt: datetime) -> bool:
-        grenze = (zeitpunkt.astimezone(timezone.utc) - timedelta(hours=24)).isoformat()
-        return self._connection.execute(
-            "SELECT 1 FROM briefing_eintrag e JOIN briefing b ON b.datum = e.datum "
-            "WHERE e.artikel_id = ? AND b.status = 'versendet' AND b.versendet_am > ? LIMIT 1",
-            (artikel.id.wert, grenze),
-        ).fetchone() is not None
-
-    def wiederaufnehmen(self, artikel_id: ArtikelId, zeitpunkt: datetime) -> Artikel | None:
-        """Reopen a delivered article after 24 hours if it appears in a feed again."""
-        if zeitpunkt.tzinfo is None:
-            raise ValueError("Current time must be timezone-aware.")
-        grenze = (zeitpunkt.astimezone(timezone.utc) - timedelta(hours=24)).isoformat()
-        artikel = self._artikel.lies(artikel_id)
-        if artikel is None or artikel.status != ArtikelStatus.IM_BRIEFING:
-            return None
-        aktualisiert = artikel.wieder_eingegangen()
-        with self._connection:
-            cursor = self._connection.execute(
-                """
-                UPDATE artikel SET status = ?, relevanz_score = NULL
-                WHERE id = ? AND status = ?
-                  AND EXISTS (
-                    SELECT 1 FROM briefing_eintrag e JOIN briefing b ON b.datum = e.datum
-                    WHERE e.artikel_id = artikel.id AND b.status = 'versendet'
-                      AND b.versendet_am <= ?
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM briefing_eintrag e JOIN briefing b ON b.datum = e.datum
-                    WHERE e.artikel_id = artikel.id
-                      AND (b.status IN ('bereit', 'versand_laeuft')
-                           OR (b.status = 'versendet' AND b.versendet_am > ?))
-                  )
-                """,
-                (aktualisiert.status.value, artikel_id.wert,
-                 ArtikelStatus.IM_BRIEFING.value, grenze, grenze),
-            )
-            if cursor.rowcount == 0:
-                return None
-        return aktualisiert

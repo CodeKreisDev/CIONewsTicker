@@ -1,6 +1,8 @@
 """Provider selection and .env loading at the real application entrypoint."""
 
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -18,7 +20,9 @@ def test_entrypoint_loads_dotenv_and_respects_existing_environment(tmp_path, mon
         encoding="utf-8",
     )
     for name in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "ANTHROPIC_API_KEY", "LLM_PROVIDER", "LLM_MODEL"):
-        monkeypatch.delenv(name, raising=False)
+        # Setting it first makes monkeypatch remove what load_dotenv adds.
+        monkeypatch.setenv(name, "x")
+        monkeypatch.delenv(name)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "environment-key")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(sys, "argv", ["cionews", "scheduler"])
@@ -32,6 +36,11 @@ def test_entrypoint_loads_dotenv_and_respects_existing_environment(tmp_path, mon
     assert isinstance(runtime.erstelle_llm(), AnthropicLLMAdapter)
 
 
+def test_dotenv_values_do_not_leak_into_other_tests() -> None:
+    assert os.environ.get("TELEGRAM_BOT_TOKEN") != "file-token"
+    assert os.environ.get("LLM_MODEL") != "claude-example"
+
+
 def test_openai_remains_selectable(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
@@ -41,7 +50,7 @@ def test_openai_remains_selectable(monkeypatch, tmp_path) -> None:
     monkeypatch.delenv("LLM_MODEL", raising=False)
     runtime = runtime_aus_umgebung()
     assert runtime.config.llm_provider == "openai"
-    assert runtime.model == "gpt-4o-mini"
+    assert runtime.model == "gpt-5.6-luna"
     assert isinstance(runtime.erstelle_llm(), OpenAILLMAdapter)
 
 
@@ -55,3 +64,14 @@ def test_provider_specific_default_model_and_blank_override(monkeypatch) -> None
     monkeypatch.setenv("LLM_MODEL", " ")
     with pytest.raises(ValueError, match="LLM_MODEL"):
         runtime_aus_umgebung()
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_blank_database_path_falls_back_to_the_default(monkeypatch, blank) -> None:
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "123")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    monkeypatch.delenv("LLM_MODEL", raising=False)
+    monkeypatch.setenv("CIO_DB_PATH", blank)
+    assert Path(runtime_aus_umgebung().db_path) == Path("data/cionews.db")
