@@ -208,9 +208,9 @@ def test_many_skipped_articles_still_fit_into_one_telegram_message(repos) -> Non
     )
     _, hinweis, entries = repo.lade(DATE)
     assert len(entries) == 5
-    assert "und 14 weitere" in hinweis
+    assert "und 15 weitere" in hinweis
     # Articles that are only counted were not delivered and stay candidates.
-    assert len(artikel_repo.lies_alle_mit_status(ArtikelStatus.BEWERTET)) == 14
+    assert len(artikel_repo.lies_alle_mit_status(ArtikelStatus.BEWERTET)) == 15
     # Telegram counts the text after parsing: without link targets and escapes.
     sichtbar = re.sub(r"\]\(https?://[^)]*\)", "]", formatiere_briefing(DATE, hinweis, entries))
     assert len(sichtbar.replace("\\", "")) <= 4096

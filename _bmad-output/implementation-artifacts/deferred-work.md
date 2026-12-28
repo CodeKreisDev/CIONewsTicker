@@ -28,13 +28,12 @@
 
 ## Deferred from: code review Epic 1 und 2 (2026-12-28)
 
-- Nicht zugestelltes Briefing: Bleibt Telegram einen ganzen Tag unerreichbar, werden die Artikel dieses Briefings nicht in das nächste übernommen.
+- Nicht zugestelltes Briefing: erledigt 2026-12-28, seine Artikel und Warnungen sind im nächsten Briefing wieder Kandidaten; nur mit Link genannte Artikel ohne Zusammenfassung nicht.
 - Artikelabruf: nur die erste aufgelöste IP wird versucht, `charset` aus Meta-Tags wird ignoriert, Teaser-`<article>` können den Haupttext verdrängen.
 - Architektur: Zustellablauf und Versandstatus liegen in `infrastructure/runtime.py` statt hinter einem TelegramPort bzw. im Domänenmodell; eigenes Refactoring.
-- Dauerbetrieb (vom Product Owner am 2026-12-28 zurückgestellt, bis der Zielrechner feststeht):
-  - Automatischer Neustart: `scheduler` und `bot` als Dienste einrichten, die nach Absturz und Neustart des Rechners wieder anlaufen (z. B. systemd unter Linux, Aufgabenplanung oder Dienst unter Windows).
-  - Backup: SQLite-Datenbank regelmäßig mit der SQLite-Backup-Funktion sichern, nicht als bloße Dateikopie (WAL-Modus); Wiederherstellung einmal testen.
-  - Überwachung: Alarm, wenn werktags kein Briefing den Status `versendet` erreicht oder ein Prozess nicht läuft; der Alarm darf nicht vom selben Bot abhängen.
+- Dauerbetrieb: erledigt 2026-12-28 für ein Windows-Notebook (`deploy/windows/dienste.ps1`: Autostart, Neustart nach Absturz, tägliche Sicherung, Alarm über Healthchecks.io). Offen: Betrieb ohne angemeldeten Benutzer bzw. auf einem Server.
+- Repo-Scan: Geprüft werden nur Meldungen, die ins Briefing kommen. Nicht ausgewählte BSI-Meldungen (z. B. „hoch“) werden auch dann nicht gemeldet, wenn das Repo die Komponente nutzt.
+- Repo-Scan: Betriebssystem und Pakete innerhalb von Docker-Images werden nicht ausgewertet; Meldungen zu Linux-Distributionen ergeben daher meist „kein Treffer“.
 - Python-Version: Die Spine nennt 3.15, `pyproject.toml` erlaubt ab 3.12.
 - Komfort: Tippanzeige während des Deep Dives, Bezug auf das Datum der Nachricht, Links ohne Tracking-Parameter erkennen.
 - BSI: Wird eine bekannte Warnung später auf „kritisch“ hochgestuft, wird sie unter demselben Link nicht neu bewertet.

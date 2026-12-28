@@ -152,6 +152,18 @@ class Artikel:
         self._pruefe_briefing_kandidat()
         return replace(self, status=ArtikelStatus.QUALIFIZIERT_NICHT_AUSGEWAEHLT)
 
+    def aus_nicht_zugestelltem_briefing_nehmen(self) -> "Artikel":
+        """Make an article a candidate again, because its briefing never reached the CIO.
+
+        Raises:
+            UngueltigerZustandsuebergangError: if this Artikel is in no briefing.
+        """
+        if self.status != ArtikelStatus.IM_BRIEFING:
+            raise UngueltigerZustandsuebergangError(
+                f"Cannot release an Artikel in status {self.status}; expected IM_BRIEFING."
+            )
+        return replace(self, status=ArtikelStatus.BEWERTET)
+
     def _pruefe_briefing_kandidat(self) -> None:
         if (
             self.status != ArtikelStatus.BEWERTET

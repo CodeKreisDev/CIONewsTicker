@@ -48,7 +48,7 @@ def test_scheduler_registers_every_job_with_function_and_time(monkeypatch, tmp_p
     assert scheduler.timezone == BERLIN
     assert scheduler.started
     zeiten = {
-        job_id: (func, trigger, kw.get("day_of_week"), kw["hour"], kw["minute"])
+        job_id: (func, trigger, kw.get("day_of_week"), kw.get("hour"), kw["minute"])
         for job_id, (func, trigger, kw) in scheduler.jobs.items()
     }
     assert zeiten == {
@@ -56,6 +56,7 @@ def test_scheduler_registers_every_job_with_function_and_time(monkeypatch, tmp_p
         "ingestion_retry": ("vorbereiten", "cron", "mon-fri", 6, 45),
         "feed_abruf": ("feeds_abrufen", "cron", None, "1-23/2", 30),
         "zustellung": ("zustellen", "cron", "mon-fri", "7-23", "*/5"),
+        "pflege": ("pflegen", "cron", None, None, "*/5"),
     }
     for _, _, kwargs in scheduler.jobs.values():
         assert kwargs["misfire_grace_time"] >= 3600

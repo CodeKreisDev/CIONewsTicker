@@ -31,7 +31,8 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 
-# SQLite runtime files
+# SQLite runtime files, backups and the temporary copy of the scanned repository
+data/
 *.db
 *.db-wal
 *.db-shm

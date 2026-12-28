@@ -9,6 +9,8 @@ from __future__ import annotations
 
 from typing import Protocol
 
+from cio_info_agent.application.ports.betroffenheit_ports import Produkt
+
 
 class LLMNichtErreichbarError(RuntimeError):
     """Raised when the LLM provider could not be reached (network/API error).
@@ -47,6 +49,17 @@ class LLMPort(Protocol):
         Raises:
             LLMNichtErreichbarError: if the provider could not be reached.
             LLMAntwortUngueltigError: if the answer holds no JSON object with both texts.
+        """
+        ...
+
+    def nenne_betroffene_produkte(
+        self, titel: str, beschreibung: str, details: str,
+    ) -> list[Produkt]:
+        """Return the products that the public article reports a problem for.
+
+        Raises:
+            LLMNichtErreichbarError: if the provider could not be reached.
+            LLMAntwortUngueltigError: if the answer is no usable JSON.
         """
         ...
 

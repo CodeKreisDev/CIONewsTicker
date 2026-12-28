@@ -73,6 +73,9 @@ graph LR
   den Long-Polling-Listener als einen gemeinsam deploybaren Python-Prozessverbund.
   Serverless-Aufteilung wurde bewusst verworfen (Rule of Three before abstraction) —
   ein zweites Deployment-Modell existiert nicht, bevor Lastdaten einen Bedarf zeigen.
+- **Entscheidung 2026-12-28 (Product Owner):** Der Host ist ein Windows-Notebook mit
+  Autostart über die Aufgabenplanung statt einer VPS. Bekannte Folge: Ist es aus oder im
+  Standby, kommt das Briefing erst, wenn es wieder läuft.
 
 ### AD-6 — LLM-Anbindung als Port
 
