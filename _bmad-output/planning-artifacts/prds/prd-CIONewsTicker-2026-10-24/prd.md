@@ -2,7 +2,7 @@
 title: "CIO Info Agent (Real Estate Edition)"
 status: final
 created: 2026-10-24
-updated: 2026-10-24
+updated: 2026-12-28
 ---
 
 # PRD: CIO Info Agent (Real Estate Edition)
@@ -75,8 +75,8 @@ Mehrbenutzer-Erweiterung ist kein Ziel dieses PRDs.
   einzelnen Quelle liefert.
 - **Whitelisting** — die Beschränkung des Bots auf genau eine konfigurierte
   Telegram-Chat-ID.
-- **Dedup-Fenster** — der 24-Stunden-Zeitraum, innerhalb dessen ein Artikel nicht
-  erneut gemeldet werden darf.
+- **Deduplizierung** — ein bereits gemeldeter Artikel-Link wird nie erneut gemeldet
+  (Entscheidung 2026-12-28, vorher 24-Stunden-Fenster).
 
 ## 4. Features
 
@@ -89,17 +89,19 @@ keine harte Vorgabe.
 
 #### FR-1: Täglicher Feed-Abruf
 
-Das System ruft 1× täglich die RSS-Feeds aller sieben definierten Quellen ab.
+Das System ruft mindestens 1× täglich die RSS-Feeds aller sieben definierten Quellen ab.
+Zusätzlich liest es sie alle zwei Stunden ohne LLM-Aufruf ein, weil einzelne Feeds (BSI)
+nur wenige Stunden abdecken. Neue Einträge, die vor mehr als drei Tagen veröffentlicht
+wurden, werden übersprungen.
 
 **Consequences (testable):**
 - Alle sieben Quellen werden bei jedem Lauf angefragt, unabhängig davon, ob eine Quelle
   beim letzten Lauf fehlgeschlagen ist.
 - Ein Fehlschlag einer einzelnen Quelle blockiert nicht den Abruf der übrigen Quellen.
 
-#### FR-2: Deduplizierung über 24 Stunden
+#### FR-2: Deduplizierung
 
-Das System darf keinen Artikel erneut melden, der innerhalb der letzten 24 Stunden
-bereits im Briefing enthalten war.
+Ein bereits gemeldeter Link wird nie erneut gemeldet.
 
 **Consequences (testable):**
 - Ein Artikel, der gestern im Briefing war, erscheint heute nicht erneut, selbst wenn
@@ -195,6 +197,9 @@ Briefing (z. B. per Nummer/Titel).
 - Die Antwort ist eine eigenständige, tiefere Zusammenfassung — keine bloße Wiederholung
   des Briefing-Eintrags.
 
+- Liefert eine Quelle keinen lesbaren Artikeltext (derzeit BSI und Golem), antwortet der
+  Bot mit einer verständlichen Meldung und dem Link, statt Inhalte zu erfinden.
+
 **Out of Scope:**
 - Keine Umgehung von Paywalls (siehe Guardrails, §Constraints).
 - **Kein freies Themen-/Stichwort-basiertes Deep Dive außerhalb des Tages-Briefings** —
@@ -245,7 +250,7 @@ whitelisteten Telegram-Chat-ID; Nachrichten von anderen Absendern werden ignorie
 ### 6.1 In Scope
 
 - Täglicher automatisierter RSS-Abruf der sieben definierten Quellen (FR-1).
-- Deduplizierung über ein 24-Stunden-Fenster (FR-2).
+- Deduplizierung: jeder Link wird höchstens einmal gemeldet (FR-2).
 - LLM-Relevanz-Scoring und Filterung bei Schwellenwert 7 (FR-3, FR-4).
 - Kategorisierte Markdown-Synthese (FR-5).
 - Pünktliche Werktags-Zustellung 07:00 Uhr inkl. expliziter Leer-Nachricht (FR-6, FR-7).
@@ -331,7 +336,7 @@ whitelisteten Telegram-Chat-ID; Nachrichten von anderen Absendern werden ignorie
 
 ## Cross-Cutting NFRs
 
-- **Zuverlässigkeit:** Keine doppelten Nachrichten innerhalb von 24 Stunden (FR-2);
+- **Zuverlässigkeit:** Keine doppelten Nachrichten (FR-2);
   niemals Stille statt einer erwarteten täglichen Nachricht (FR-6, FR-7).
 - **Robustheit gegenüber Quellenausfällen:** Der Ausfall einzelner Feeds darf weder den
   gesamten Lauf blockieren noch unbemerkt bleiben (FR-1, FR-7).

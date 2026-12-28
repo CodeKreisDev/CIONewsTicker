@@ -17,7 +17,7 @@ Epic 1 liefert dem einzigen CIO an jedem Werktag bis 07:00 Uhr ein kompaktes, re
 ## Requirements & Constraints
 
 - Ein nächtlicher Lauf ruft alle sieben Quellen (CIO.com, BSI, Haufe Immobilien, Propmodo, Bitkom, Heise, Golem) einmal ab. Der Ausfall einer Quelle darf die Verarbeitung der übrigen Quellen nicht blockieren und muss erkennbar bleiben.
-- Neue Artikel werden als `Artikel` mit Zustand „Eingegangen“ verarbeitet. Derselbe Quellen-Link darf innerhalb des 24-Stunden-Dedup-Fensters nicht erneut gemeldet werden; eine inhaltliche Deduplizierung über verschiedene Quellen ist im MVP nicht erforderlich.
+- Neue Artikel werden als `Artikel` mit Zustand „Eingegangen“ verarbeitet. Derselbe Quellen-Link darf nie erneut gemeldet werden; eine inhaltliche Deduplizierung über verschiedene Quellen ist im MVP nicht erforderlich.
 - Jeder eingegangene Artikel erhält durch die LLM-Bewertung einen Relevanz-Score von 1–10 für die Persona CIO im Immobiliensektor. Scores unter 7 werden verworfen und dürfen nicht im Briefing erscheinen.
 - Die Synthese erstellt ein Markdown-Briefing mit höchstens fünf Artikeln. Jeder Artikel gehört genau einer Kategorie: „Real Estate & ESG“ oder „Enterprise IT & Cyber“. Auswahl erfolgt nach Score absteigend, bei Gleichstand nach neuerem Artikel; qualifizierte, nicht ausgewählte Artikel bleiben fachlich von verworfenen Artikeln unterscheidbar.
 - Montag bis Freitag wird um 07:00 Uhr Ortszeit (MVP: `Europe/Berlin`) entweder das Briefing oder eine klar erkennbare Leer-Nachricht an genau eine whitelistete Telegram-Chat-ID gesendet. Wochenenden senden nicht; Feiertagslogik ist nicht Bestandteil des MVP.
