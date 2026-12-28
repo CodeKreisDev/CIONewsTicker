@@ -31,6 +31,16 @@ class RelevanzScore:
                 f"RelevanzScore must be between {_MINIMUM} and {_MAXIMUM}, got {self.wert}."
             )
 
+    @classmethod
+    def niedrigster(cls) -> "RelevanzScore":
+        """Return the lowest possible score."""
+        return cls(_MINIMUM)
+
+    @classmethod
+    def hoechster(cls) -> "RelevanzScore":
+        """Return the highest possible score."""
+        return cls(_MAXIMUM)
+
     def ist_relevant(self) -> bool:
         """Return True if this score meets the relevance threshold (R1)."""
         return self.wert >= _SCHWELLENWERT

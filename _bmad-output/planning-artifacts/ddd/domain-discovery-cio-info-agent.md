@@ -61,9 +61,10 @@ Architektur und Code:*
 |---------|-----------|----------|
 | **Artikel** | Ein einzelner über RSS abgerufener News-Beitrag einer Quelle. | Ein CIO.com-Beitrag über eine neue EU-Regulierung. |
 | **Quelle** | Einer der sieben fest definierten RSS-Feeds. | BSI-Presse-Feed. |
-| **Relevanz-Score** | Vom LLM vergebene Zahl 1–10, Relevanz für die Zielperson. | Score 8 für einen BSI-Sicherheitshinweis. |
+| **Relevanz-Score** | Vom LLM, bei BSI-Meldungen der Stufen „kritisch", „mittel" und „niedrig" per Regel vergebene Zahl 1–10, Relevanz für die Zielperson. | Score 8 für einen BSI-Sicherheitshinweis. |
 | **Schwellenwert** | Score-Grenzwert 7; darunter wird verworfen. | Artikel mit Score 6 erscheint nicht im Briefing. |
 | **Briefing** | Das tägliche, kategorisierte Markdown-Dokument aus den Top-Artikeln. | Das Dokument, das der CIO um 07:00 Uhr erhält. |
+| **Kritische BSI-Warnung** | Artikel der Quelle BSI mit der Stufe „[kritisch]" im Titel; steht im eigenen Block des Briefings. | „[NEU] [kritisch] PHP: Schwachstelle". |
 | **Kategorie** | „Real Estate & ESG" oder „Enterprise IT & Cyber". | Ein PropTech-Artikel → „Real Estate & ESG". |
 | **Deep Dive** | Interaktiver Befehl für eine vertiefte Zusammenfassung eines Briefing-Artikels. | `"Deep Dive 2"` für Artikel Nr. 2 im heutigen Briefing. |
 | **Whitelisting** | Beschränkung des Bots auf genau eine Telegram-Chat-ID. | Nachrichten von anderen Chat-IDs werden ignoriert. |
@@ -82,7 +83,7 @@ siehe `ArtikelStatus` in Abschnitt 7.
 | Objekt | Identität? | Wichtige Attribute | Beziehungen |
 |--------|-----------|--------------------|-------------|
 | **Artikel** | Ja (eindeutige ID, z. B. abgeleitet aus Quelle+Link) | Titel, Link, Quelle, VeröffentlichtAm, EingegangenAm, RelevanzScore (nach Bewertung), Kategorie (nach Auswahl), ArtikelStatus | Gehört zu genau einer Quelle; kann in einem Briefing referenziert werden |
-| **Briefing** | Ja (Identität = Versanddatum, ein Briefing pro Werktag) | VersandZeitpunkt, VersandStatus, Liste referenzierter Artikel-IDs (max. 5) | Referenziert 0–5 Artikel; referenziert nicht deren internen Zustand, nur die ID |
+| **Briefing** | Ja (Identität = Versanddatum, ein Briefing pro Werktag) | VersandZeitpunkt, VersandStatus, Liste referenzierter Artikel-IDs (max. 5), Liste der Artikel-IDs kritischer BSI-Warnungen | Referenziert 0–5 Artikel und zusätzlich die Warnungen; referenziert nicht deren internen Zustand, nur die ID |
 | **Quelle** | `[GEÄNDERT]` Value Object (feste Konfiguration von 7 Quellen) — bestätigt durch Validierung; Feed-Gesundheits-Tracking ist bewusst kein Domänenkonzept, sondern Architektur-/Monitoring-Thema | Name, FeedURL | Liefert Artikel |
 | **Whitelist-Chat-ID** | Nein (Value Object, genau ein konfigurierter Wert) | Chat-ID | Bestimmt Zugriff auf das gesamte System |
 | **DeepDiveAnfrage** | `[ANNAHME]` kein eigenständiges, persistiertes Aggregat — kurzlebiger Vorgang, referenziert einen Artikel aus dem aktuellen Briefing | Angefragter Artikel, Zeitpunkt | Bezieht sich auf genau einen Artikel im aktuellen Briefing |
@@ -118,9 +119,9 @@ Zwei zeitlich getrennte Abläufe pro Werktag: der nächtliche Ingestion/Scoring/
 | Schritt | Wer | Was | Output |
 |---------|-----|-----|--------|
 | 1. Ingestion | System/Scheduler | Ruft alle 7 Feeds ab; neue Links werden als `Artikel` im Status „Eingegangen" angelegt; bereits bekannte Links werden nicht erneut angelegt (Dedup, R2). | Menge neuer „Eingegangen"-Artikel |
-| 2. Scoring | Domain Service (LLM-gestützt) | Bewertet jeden „Eingegangen"-Artikel, setzt `RelevanzScore`, Zustandswechsel zu „Bewertet". | Bewertete Artikel |
+| 2. Scoring | Domain Service (LLM-gestützt) | Bewertet jeden „Eingegangen"-Artikel, setzt `RelevanzScore`, Zustandswechsel zu „Bewertet". Kritische BSI-Warnungen erhalten ohne LLM den Score 10, BSI-Meldungen der Stufen „mittel" und „niedrig" den Score 1. | Bewertete Artikel |
 | 3. Filterung | Domain Service | Artikel mit Score < 7 → Zustand „Verworfen" (R1). | Kandidatenmenge (Score ≥ 7) |
-| 4. Synthese | Domain Service | Wählt bis zu 5 Top-Artikel aus der Kandidatenmenge, ordnet jedem eine Kategorie zu, erstellt das `Briefing`-Aggregat für den Tag; gewählte Artikel → Zustand „ImBriefing" (R4). | `Briefing` (Entwurf) |
+| 4. Synthese | Domain Service | Wählt bis zu 5 Top-Artikel aus der Kandidatenmenge, ordnet jedem eine Kategorie zu, erstellt das `Briefing`-Aggregat für den Tag; gewählte Artikel → Zustand „ImBriefing" (R4). Kritische BSI-Warnungen kommen zusätzlich in den eigenen Block. | `Briefing` (Entwurf) |
 | 5. Zustellung | Application Service | Sendet um 07:00 Uhr entweder das Briefing oder — falls keine Kandidaten vorhanden — eine explizite Leer-Nachricht (R3); markiert `Briefing` als „Versendet". | Telegram-Nachricht an CIO |
 
 ### 5.3 Prozessvarianten
@@ -138,11 +139,11 @@ Zwei zeitlich getrennte Abläufe pro Werktag: der nächtliche Ingestion/Scoring/
 | R1 | Ein Artikel mit `RelevanzScore` < 7 darf niemals im Briefing erscheinen. | Bei der Filterung (Schritt 3). | Artikel bleibt im Zustand „Verworfen", wird nie referenziert. |
 | R2 | Ein Artikel darf nicht zweimal gemeldet werden. | Bei der Ingestion (Schritt 1). | Kein neuer Artikel-Datensatz; bestehender wird nicht erneut berücksichtigt. |
 | R3 | Jeden Werktag erfolgt um 07:00 Uhr entweder ein Briefing (3–5 Artikel) oder eine explizite Leer-Nachricht — nie Stille. | Bei der Zustellung (Schritt 5). | Verletzung = Vertrauensbruch (siehe Brief); muss durch Monitoring erkannt werden. |
-| R4 | Jeder Artikel im Briefing ist genau einer Kategorie zugeordnet. | Bei der Synthese (Schritt 4). | Briefing gilt als unvollständig/inkonsistent. |
+| R4 | Jede Nachricht im Briefing ist genau einer Kategorie zugeordnet; kritische BSI-Warnungen stehen ohne Kategorie im eigenen Block. | Bei der Synthese (Schritt 4). | Briefing gilt als unvollständig/inkonsistent. |
 | R5 | Deep Dive ist ausschließlich auf Artikel des aktuellen Tages-Briefings anwendbar — kein freies Themen-Deep-Dive. | Bei jeder Deep-Dive-Anfrage. | Anfrage wird mit Hinweis abgelehnt, dass nur Briefing-Artikel unterstützt werden. |
 | R6 | Nur die whitelistete Chat-ID darf Nachrichten/Befehle auslösen. | Bei jeder eingehenden Nachricht. | Nachricht wird ignoriert (keine Reaktion). |
 | R7 | `[OFFEN]` Werktage schließen Feiertage nicht automatisch aus. | Bei der Zustellung. | Bis zur Klärung gilt Mo–Fr ohne Feiertagsausnahme als Default. |
-| R8 | Top-5-Auswahl sortiert primär nach `RelevanzScore` absteigend; bei Gleichstand gewinnt der neuere Artikel (`EingegangenAm` später). | Bei der Synthese (Schritt 4). | Deterministische Auswahl auch bei Score-Gleichstand sichergestellt. |
+| R8 | Top-5-Auswahl sortiert primär nach `RelevanzScore` absteigend; bei Gleichstand gewinnt der neuere Artikel (`EingegangenAm` später). Nicht kritische BSI-Meldungen folgen erst nach allen anderen Kandidaten. | Bei der Synthese (Schritt 4). | Deterministische Auswahl auch bei Score-Gleichstand sichergestellt. |
 
 ---
 
@@ -153,7 +154,7 @@ Zwei zeitlich getrennte Abläufe pro Werktag: der nächtliche Ingestion/Scoring/
 | Event | Auslöser |
 |-------|----------|
 | `ArtikelEingegangen` | Neuer Artikel wurde bei der Ingestion angelegt. |
-| `ArtikelBewertet` | LLM hat einen `RelevanzScore` vergeben. |
+| `ArtikelBewertet` | Ein `RelevanzScore` wurde vergeben (LLM oder BSI-Regel). |
 | `ArtikelVerworfen` | Score lag unter dem Schwellenwert. |
 | `BriefingErstellt` | Top-Artikel für den Tag wurden ausgewählt und kategorisiert. |
 | `BriefingVersendet` | Zustellung an den CIO ist erfolgt (Normal- oder Leerfall). |
@@ -174,7 +175,9 @@ Eingegangen → Bewertet → Verworfen
   an diesem Tag). `[GEÄNDERT]` Durch Validierung ergänzt — unterscheidet fachlich klar
   von „nie relevant gewesen" (`Verworfen`).
 - **Bewertet → ImBriefing:** automatisch, wenn Score ≥ 7 **und** der Artikel bei der
-  Top-5-Auswahl berücksichtigt wird.
+  Top-5-Auswahl berücksichtigt wird. Kritische BSI-Warnungen wechseln ohne
+  Top-5-Auswahl; passen sie nicht in die Nachricht, bleiben sie bis zu einem der
+  nächsten Briefings „Bewertet".
 - **ImBriefing** ist ein Endzustand: Ein gemeldeter Link wird nie erneut gemeldet.
 
 ---
@@ -191,7 +194,7 @@ Eingegangen → Bewertet → Verworfen
 | Berechnung | Eingaben | Ergebnis | Varianten | Konfigurierbar |
 |------------|----------|----------|-----------|----------------|
 | Relevanz-Scoring | Artikeltext, Zielpersona-Beschreibung | `RelevanzScore` (1–10) | Keine Varianten spezifiziert | `[OFFEN]` Bewertungs-Prompt/-Kriterien sind Architektur-/Implementierungsdetail |
-| Top-5-Auswahl | Kandidatenmenge (Score ≥ 7) | Bis zu 5 ausgewählte Artikel | Höchste Scores zuerst; bei Gleichstand gewinnt der neuere Artikel (`[GEÄNDERT]` durch Validierung festgelegt, R8) | Nein im MVP |
+| Top-5-Auswahl | Kandidatenmenge (Score ≥ 7) | Bis zu 5 ausgewählte Artikel | Höchste Scores zuerst, nicht kritische BSI-Meldungen erst nach allen anderen; bei Gleichstand gewinnt der neuere Artikel (`[GEÄNDERT]` durch Validierung festgelegt, R8) | Nein im MVP |
 
 ## 10. Fehler & Ausnahmen
 

@@ -7,13 +7,16 @@ from typing import Iterable
 
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.artikel_status import ArtikelStatus
+from cio_info_agent.domain.artikel.quelle import Quelle
 
 
-def _rang(artikel: Artikel) -> tuple[int, datetime, datetime]:
+def _rang(artikel: Artikel) -> tuple[bool, int, datetime, datetime]:
     score = artikel.relevanz_score
     if score is None:
         raise ValueError("A briefing candidate must have a relevance score.")
-    return score.wert, artikel.eingegangen_am, artikel.veroeffentlicht_am
+    # The BSI publishes up to hundreds of advisories a day; they only fill the
+    # slots that other news leave free. Critical ones have their own block.
+    return artikel.quelle != Quelle.BSI, score.wert, artikel.eingegangen_am, artikel.veroeffentlicht_am
 
 
 def rangiere_kandidaten(artikel: Iterable[Artikel]) -> list[Artikel]:

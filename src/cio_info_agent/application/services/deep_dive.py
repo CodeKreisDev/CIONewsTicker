@@ -30,7 +30,7 @@ from cio_info_agent.application.ports.llm_port import (
     LLMNichtErreichbarError,
     LLMPort,
 )
-from cio_info_agent.application.services.briefing_format import sichtbarer_titel
+from cio_info_agent.application.services.briefing_format import sichtbarer_titel, warnungstitel
 from cio_info_agent.domain.artikel.artikel import Artikel
 
 _NUMMER_PATTERN = re.compile(r"^(?:nr\.?\s*|#)?\s*(\d+)\.?$", re.IGNORECASE)
@@ -144,7 +144,25 @@ class DeepDiveService:
                 "per Nummer im Briefing, Link oder exaktem Titel."
             )
 
+        warnungen = self._repository.warnungen_fuer_datum(datum)
+        gesucht = _normalisiere_titel(referenz)
+        # Different warnings can share a title; a link is unique.
+        links = [w.link for w in warnungen if w.link == referenz] or [
+            w.link for w in warnungen
+            if gesucht in (_normalisiere_titel(w.titel), _normalisiere_titel(warnungstitel(w.titel)))
+        ]
+        if links:
+            return "\n".join([
+                "Zu BSI-Warnungen ist kein Deep Dive möglich, weil die BSI-Seite keinen "
+                "auslesbaren Text liefert. Alle Details findest du direkt dort:", *links,
+            ])
+
         artikel_liste = list(self._repository.artikel_fuer_datum(datum))
+        if not artikel_liste and warnungen:
+            return (
+                f"Das Briefing vom {_datum_text(datum)} enthält keine zusammengefassten Nachrichten, "
+                "zu denen ein Deep Dive möglich ist. Details findest du über die Links im Briefing."
+            )
         if not artikel_liste:
             return (
                 f"Für den {_datum_text(datum)} liegen keine versendeten Artikel vor. "

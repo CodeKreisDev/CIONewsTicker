@@ -23,6 +23,9 @@ from cio_info_agent.domain.artikel.relevanz_score import RelevanzScore
 _MAX_ALTER = timedelta(days=3)
 # Security advisories stay important for longer than news.
 _MAX_ALTER_JE_QUELLE = {Quelle.BSI: timedelta(days=7)}
+# Severity labels in the titles of the BSI advisories.
+_KRITISCH = re.compile(r"\[kritisch\]", re.IGNORECASE)
+_GERINGFUEGIG = re.compile(r"\[(?:mittel|niedrig)\]", re.IGNORECASE)
 # Labels with which the sources mark advertising at the start of a title.
 _WERBUNG = re.compile(r"\s*(?:heise-Angebot|Anzeige)\s*:", re.IGNORECASE)
 
@@ -94,6 +97,18 @@ class Artikel:
     def ist_werbung(self) -> bool:
         """Return True if the source itself labels the article as advertising."""
         return _WERBUNG.match(self.titel) is not None
+
+    def ist_kritische_warnung(self) -> bool:
+        """Return True for a security advisory that the BSI rates as critical."""
+        return self.quelle == Quelle.BSI and _KRITISCH.search(self.titel) is not None
+
+    def ist_geringfuegige_warnung(self) -> bool:
+        """Return True for a security advisory that the BSI rates as medium or low."""
+        return (
+            self.quelle == Quelle.BSI
+            and _GERINGFUEGIG.search(self.titel) is not None
+            and not self.ist_kritische_warnung()
+        )
 
     def bewerte(self, score: RelevanzScore) -> "Artikel":
         """Record a relevance score, transitioning EINGEGANGEN -> BEWERTET.

@@ -143,7 +143,10 @@ class Runtime:
                 kein_ergebnis = scoring.llm_ausgefallen or not (
                     scoring.verworfene_artikel or alle_ausgefallen
                 )
-                if kein_ergebnis and not briefings.kandidaten():
+                kandidaten = briefings.kandidaten()
+                nur_warnungen = all(a.ist_kritische_warnung() for a in kandidaten)
+                # Critical warnings need no LLM; the last attempt delivers them anyway.
+                if kein_ergebnis and nur_warnungen and not (kandidaten and letzter_versuch):
                     raise RuntimeError("Scoring failed and there is no relevant article.")
                 artikel_text = (
                     "1 Artikel konnte" if nicht_bewertet == 1 else f"{nicht_bewertet} Artikel konnten"
@@ -151,6 +154,7 @@ class Runtime:
                 hinweise.append(f"Hinweis: {artikel_text} nicht bewertet werden.")
             if not BriefingService(briefings, llm).erstelle(
                 datum, alle_ausgefallen, " ".join(hinweise), letzter_versuch,
+                nachrichten_unvollstaendig=nicht_bewertet > 0,
             ):
                 LOG.warning("This preparation stored no briefing for %s", datum)
         finally:
@@ -188,7 +192,7 @@ class Runtime:
             if status != "bereit":
                 LOG.debug("Briefing for %s has delivery state %s", datum, status)
                 return
-            nachricht = formatiere_briefing(leertext, eintraege)
+            nachricht = formatiere_briefing(leertext, eintraege, repo.warnungen(datum))
             if not repo.beanspruche(datum):
                 return
             try:

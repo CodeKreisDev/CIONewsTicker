@@ -41,6 +41,10 @@ class FakeRepository:
     def __init__(self, artikel_je_datum: dict[date, list[Artikel]]) -> None:
         self._artikel_je_datum = artikel_je_datum
         self.abgefragte_daten: list[date] = []
+        self.warnungen: list[Artikel] = []
+
+    def warnungen_fuer_datum(self, datum: date) -> list[Artikel]:
+        return self.warnungen
 
     def artikel_fuer_datum(self, datum: date) -> list[Artikel]:
         self.abgefragte_daten.append(datum)
@@ -315,3 +319,42 @@ def test_antwort_nur_aus_markdown_zeichen_gilt_als_leer() -> None:
 )
 def test_klartext_erhaelt_code_und_inhalt(markdown: str, erwartet: str) -> None:
     assert _antworttext(markdown) == erwartet
+
+
+@pytest.mark.parametrize("referenz", [
+    "https://bsi.example/1", "[NEU] [kritisch] PHP: Lücke", "[neu] PHP: Lücke",
+])
+@pytest.mark.parametrize("artikel", [None, []])
+def test_deep_dive_zu_bsi_warnung_verweist_auf_das_bsi(referenz: str, artikel: list[Artikel] | None) -> None:
+    service, repository, source, llm = _service(artikel)
+    repository.warnungen = [_artikel("[NEU] [kritisch] PHP: Lücke", "https://bsi.example/1")]
+    antwort = service.beantworte(referenz, _DATUM)
+    assert "BSI-Warnungen" in antwort
+    assert antwort.endswith("\nhttps://bsi.example/1")
+    assert source.geladene_links == [] and llm.aufrufe == []
+
+
+def test_deep_dive_nennt_alle_bsi_warnungen_mit_demselben_titel() -> None:
+    service, repository, _, _ = _service([])
+    repository.warnungen = [
+        _artikel("[NEU] [kritisch] PHP: Lücke", f"https://bsi.example/{i}") for i in (1, 2)
+    ]
+    assert service.beantworte("[NEU] PHP: Lücke", _DATUM).endswith(
+        "\nhttps://bsi.example/1\nhttps://bsi.example/2"
+    )
+    assert service.beantworte("https://bsi.example/2", _DATUM).endswith("dort:\nhttps://bsi.example/2")
+
+
+def test_deep_dive_an_einem_tag_nur_mit_bsi_warnungen() -> None:
+    service, repository, _, _ = _service([])
+    repository.warnungen = [_artikel("[NEU] [kritisch] PHP: Lücke", "https://bsi.example/1")]
+    antwort = service.beantworte("1", _DATUM)
+    assert "keine zusammengefassten Nachrichten" in antwort
+    assert "keine versendeten Artikel" not in antwort
+
+
+def test_deep_dive_zu_nachrichten_funktioniert_auch_neben_bsi_warnungen() -> None:
+    service, repository, source, llm = _service([ERSTER])
+    repository.warnungen = [_artikel("[NEU] [kritisch] PHP: Lücke", "https://bsi.example/1")]
+    assert service.beantworte("1", _DATUM).startswith(f"Deep Dive: {ERSTER.titel}")
+    assert source.geladene_links == [ERSTER.link] and len(llm.aufrufe) == 1

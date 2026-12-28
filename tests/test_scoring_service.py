@@ -173,3 +173,44 @@ def test_each_kind_of_scoring_failure_is_logged_once_with_its_cause(caplog) -> N
     assert len(fehler) == 3
     assert "TimeoutError" in fehler[0] and "PermissionError" in fehler[1]
     assert "secret" not in caplog.text
+
+
+def test_critical_bsi_warnings_are_relevant_without_the_llm() -> None:
+    def artikel(quelle: Quelle, titel: str) -> Artikel:
+        return Artikel.eingegangen(quelle, f"https://example.com/{len(titel)}", titel, _NOW, _NOW)
+
+    down = LLMNichtErreichbarError("down")
+    andere = [artikel(Quelle.BSI, f"[NEU] [hoch] {'x' * i}") for i in range(1, 7)]
+    andere.append(artikel(Quelle.HEISE, "Kommentar: [kritisch] betrachtet"))
+    warnung = artikel(Quelle.BSI, "[UPDATE] [kritisch] Grafana: Mehrere Schwachstellen")
+    repository = FakeArtikelRepository([*andere, warnung])
+    llm = FakeLLMPort(fehlerhafte_titel={a.titel: down for a in andere})
+
+    ergebnis = ScoringService(llm, repository).bewerte_und_filtere_alle()
+
+    assert [(a.titel, a.relevanz_score.wert) for a in ergebnis.bewertete_artikel] == [(warnung.titel, 10)]
+    assert ergebnis.fehlgeschlagene_artikel == andere
+    assert ergebnis.llm_ausgefallen
+
+
+def test_minor_bsi_advisories_are_discarded_without_the_llm() -> None:
+    def artikel(quelle: Quelle, titel: str) -> Artikel:
+        return Artikel.eingegangen(quelle, f"https://example.com/{titel}", titel, _NOW, _NOW)
+
+    kleine = [artikel(Quelle.BSI, t) for t in ("[NEU] [mittel] A", "[UPDATE] [NIEDRIG] B")]
+    andere = {
+        artikel(Quelle.BSI, "[NEU] [hoch] C: Ausführung mittels D"): 8, artikel(Quelle.BSI, "[NEU] [UNGEPATCHT] D"): 7,
+        artikel(Quelle.HEISE, "Kommentar: [mittel] betrachtet"): 9,
+    }
+    repository = FakeArtikelRepository([*kleine, *andere])
+    # The fake fails for every title without a configured score.
+    llm = FakeLLMPort(scores_je_titel={a.titel: score for a, score in andere.items()})
+
+    ergebnis = ScoringService(llm, repository).bewerte_und_filtere_alle()
+
+    assert [a.titel for a in ergebnis.bewertete_artikel] == [a.titel for a in andere]
+    assert [a.titel for a in repository.lies_alle_mit_status(ArtikelStatus.VERWORFEN)] == [
+        a.titel for a in kleine
+    ]
+    # They say nothing about whether the LLM evaluated any news.
+    assert ergebnis.verworfene_artikel == []

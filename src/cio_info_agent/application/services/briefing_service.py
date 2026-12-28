@@ -13,10 +13,15 @@ from cio_info_agent.application.ports.llm_port import (
     LLMPort,
 )
 from cio_info_agent.application.services.briefing_auswahl import rangiere_kandidaten
-from cio_info_agent.application.services.briefing_format import sichtbarer_titel
+from cio_info_agent.application.services.briefing_format import (
+    formatiere_briefing,
+    sichtbare_laenge,
+    sichtbarer_titel,
+)
 from cio_info_agent.application.services.scoring_service import MAX_AUSFAELLE_IN_FOLGE
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.link import ist_gueltiger_artikel_link
+from cio_info_agent.domain.artikel.quelle import Quelle
 from cio_info_agent.domain.briefing.briefing import MAX_ARTIKEL, BriefingPosition, Kategorie
 
 LOG = logging.getLogger(__name__)
@@ -24,6 +29,11 @@ LOG = logging.getLogger(__name__)
 _QUELLEN_GEPRUEFT = "Die verfügbaren Nachrichtenquellen wurden geprüft."
 _ALLE_QUELLEN_AUSGEFALLEN = "Hinweis: Alle Nachrichtenquellen waren nicht erreichbar."
 _MAX_ZEICHEN_UEBERSPRUNGENE = 1200
+# Limits of one Telegram message: 4096 characters, less a reserve because a
+# rejected message would block the whole day, and 100 links or other entities,
+# of which the news, headings and hints need up to 60.
+_MAX_ZEICHEN_NACHRICHT = 4000
+_MAX_WARNUNGEN = 40
 
 
 @dataclass(frozen=True)
@@ -41,6 +51,7 @@ class BriefingRepositoryPort(Protocol):
     def erstelle(
         self, datum: date, eintraege: list[BriefingEintrag],
         nicht_ausgewaehlt: tuple[Artikel, ...], leertext: str,
+        warnungen: tuple[Artikel, ...] = (),
     ) -> bool:
         """Store the briefing; return False if one already exists for the date."""
         ...
@@ -53,27 +64,43 @@ class BriefingService:
 
     def erstelle(
         self, datum: date, alle_quellen_ausgefallen: bool = False, hinweis: str = "",
-        letzter_versuch: bool = True,
+        letzter_versuch: bool = True, nachrichten_unvollstaendig: bool = False,
     ) -> bool:
         """Create at most one briefing per date; return False if none was stored.
 
         An article without a usable summary is replaced by the next-ranked one.
         If the briefing names it with its link, it counts as reported and is no
-        longer a candidate. If the LLM was unreachable and slots stay free, only
-        the last attempt stores the incomplete briefing.
+        longer a candidate. If the LLM was unreachable and slots stay free or went
+        to BSI advisories instead of news, only the last attempt stores the briefing.
+
+        Critical BSI warnings are listed in addition to the articles and need no
+        summary. Those that do not fit into the message stay candidates and come
+        first in the next one. `nachrichten_unvollstaendig` says that news could not
+        be scored, so the text must not state that there are no other relevant ones.
 
         Raises:
-            RuntimeError: if the LLM was unreachable and nothing could be summarised
-                in the last attempt.
+            RuntimeError: if the LLM was unreachable, nothing could be summarised
+                in the last attempt and there is no critical warning either.
         """
         if self._repository.existiert_fuer_datum(datum):
             return False
-        kandidaten = rangiere_kandidaten(self._repository.kandidaten())
+        alle = rangiere_kandidaten(self._repository.kandidaten())
+        # Oldest first, so that newer warnings never overtake held-back ones.
+        kritische = sorted(
+            (a for a in alle if a.ist_kritische_warnung()),
+            key=lambda a: (a.eingegangen_am, a.veroeffentlicht_am, a.id.wert),
+        )
+        kandidaten = [a for a in alle if not a.ist_kritische_warnung()]
         eintraege, uebersprungen, llm_ausgefallen = self._fasse_beste_zusammen(kandidaten)
-        if llm_ausgefallen and len(eintraege) < MAX_ARTIKEL and not letzter_versuch:
+        # BSI advisories that took the slots of unsummarised news are no substitute.
+        verdraengt = any(e.artikel.quelle == Quelle.BSI for e in eintraege) and any(
+            a.quelle != Quelle.BSI for a in uebersprungen
+        )
+        unvollstaendig = len(eintraege) < MAX_ARTIKEL or verdraengt
+        if llm_ausgefallen and unvollstaendig and not letzter_versuch:
             LOG.error("LLM was unavailable during synthesis; the preparation will be repeated")
             return False
-        if llm_ausgefallen and not eintraege:
+        if llm_ausgefallen and not eintraege and not kritische:
             raise RuntimeError("No briefing candidate could be summarised.")
 
         behandelt = {e.artikel.id for e in eintraege} | {a.id for a in uebersprungen}
@@ -90,10 +117,21 @@ class BriefingService:
         ]
         if not kandidaten:
             quellen_geprueft = "" if alle_quellen_ausgefallen else _QUELLEN_GEPRUEFT
-            hinweise = ["Kein relevantes Briefing heute.", quellen_geprueft, *hinweise]
-        text = ("\n" if kandidaten else " ").join(h for h in hinweise if h)
+            if kritische and nachrichten_unvollstaendig:
+                einleitung = ["Die Nachrichten konnten heute nicht vollständig ausgewertet werden."]
+            elif kritische:
+                einleitung = ["Keine weiteren relevanten Nachrichten heute.", quellen_geprueft]
+            else:
+                einleitung = ["Kein relevantes Briefing heute.", quellen_geprueft]
+            hinweise = [*einleitung, *hinweise]
+        trenner = "\n" if kandidaten else " "
+        text, warnungen = _mit_passenden_warnungen(
+            trenner.join(h for h in hinweise if h), trenner, eintraege, kritische,
+        )
         erledigt = tuple(a.nicht_auswaehlen() for a in [*nicht_ausgewaehlt, *genannt])
-        return self._repository.erstelle(datum, eintraege, erledigt, text)
+        return self._repository.erstelle(
+            datum, eintraege, erledigt, text, tuple(a.ins_briefing_aufnehmen() for a in warnungen),
+        )
 
     def _fasse_beste_zusammen(
         self, kandidaten: list[Artikel],
@@ -151,6 +189,28 @@ def _hinweis_uebersprungen(uebersprungen: list[Artikel]) -> tuple[str, list[Arti
         zeilen.append(f"– und {len(uebersprungen) - len(genannt)} weitere")
     text = "\n".join(["Hinweis: Für folgende Artikel fehlt eine Zusammenfassung:", *zeilen])
     return text, genannt
+
+
+def _mit_passenden_warnungen(
+    text: str, trenner: str, eintraege: list[BriefingEintrag], kritische: list[Artikel],
+) -> tuple[str, list[Artikel]]:
+    """Return the text and as many warnings as fit into the message, newest first."""
+    for anzahl in range(min(len(kritische), _MAX_WARNUNGEN), 0, -1):
+        warnungen = kritische[anzahl - 1::-1]
+        spaetere = _hinweis_spaetere_warnungen(len(kritische) - anzahl)
+        ganzer_text = trenner.join(t for t in (text, spaetere) if t)
+        nachricht = formatiere_briefing(ganzer_text, eintraege, warnungen)
+        if sichtbare_laenge(nachricht) <= _MAX_ZEICHEN_NACHRICHT:
+            return ganzer_text, warnungen
+    return text, []
+
+
+def _hinweis_spaetere_warnungen(anzahl: int) -> str:
+    if anzahl == 0:
+        return ""
+    if anzahl == 1:
+        return "1 weitere kritische BSI-Warnung folgt im nächsten Briefing."
+    return f"{anzahl} weitere kritische BSI-Warnungen folgen in den nächsten Briefings."
 
 
 def _hinweis_weitere(anzahl: int) -> str:

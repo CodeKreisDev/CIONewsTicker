@@ -2,7 +2,9 @@
 
 from datetime import datetime, timezone
 
-from cio_info_agent.application.services.briefing_format import begrenze_utf16, formatiere_briefing
+from cio_info_agent.application.services.briefing_format import (
+    begrenze_utf16, formatiere_briefing, sichtbare_laenge,
+)
 from cio_info_agent.application.services.briefing_service import BriefingEintrag
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.quelle import Quelle
@@ -42,3 +44,29 @@ def test_reserved_markdown_characters_are_escaped_exactly() -> None:
         rf"1\. [{escaped} Titel](https://example.com/a_(b\)?c=1&d=*2)" "\n"
         f"50 % {escaped} Ende"
     )
+
+
+def test_critical_warnings_form_their_own_block_before_the_news() -> None:
+    now = datetime.now(timezone.utc)
+    warnung = Artikel.eingegangen(
+        Quelle.BSI, "https://bsi.example/w?name=1", "[NEU] [kritisch] PHP: Lücke", now, now,
+    )
+    news = Artikel.eingegangen(Quelle.CIO_COM, "https://example.com/a", "News", now, now)
+    eintrag = BriefingEintrag(news, "Enterprise IT & Cyber", "Kurz")
+    block = "\n*Kritische BSI\\-Warnungen*\n• [\\[NEU\\] PHP: Lücke](https://bsi.example/w?name=1)\n"
+    assert formatiere_briefing("Hinweis", [eintrag], [warnung]) == (
+        f"*Dein CIO\\-Briefing*\n{block}\nHinweis\n\n*Enterprise IT & Cyber*\n"
+        "1\\. [News](https://example.com/a)\nKurz"
+    )
+    assert formatiere_briefing("Keine News", [], [warnung]) == (
+        f"*Dein CIO\\-Briefing*\n{block}\nKeine News"
+    )
+
+
+def test_visible_length_counts_neither_link_targets_nor_markup() -> None:
+    now = datetime.now(timezone.utc)
+    titel = r"😀 [a](b) *c* \ d"
+    artikel = Artikel.eingegangen(Quelle.CIO_COM, "https://example.com/a_(b)?c=*1", titel, now, now)
+    eintrag = BriefingEintrag(artikel, "Enterprise IT & Cyber", "Ende (1)!")
+    sichtbar = f"Dein CIO-Briefing\n\nEnterprise IT & Cyber\n1. {titel}\nEnde (1)!"
+    assert sichtbare_laenge(formatiere_briefing("", [eintrag])) == len(sichtbar) + 1

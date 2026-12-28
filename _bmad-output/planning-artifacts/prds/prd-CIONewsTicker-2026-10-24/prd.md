@@ -64,11 +64,14 @@ Mehrbenutzer-Erweiterung ist kein Ziel dieses PRDs.
 - **Artikel** — ein einzelner über RSS abgerufener News-Beitrag einer Quelle.
 - **Quelle** — einer der sieben fest definierten RSS-Feeds (CIO.com, BSI, Haufe
   Immobilien, Propmodo, Bitkom Presse-Feed, Heise, Golem).
-- **Relevanz-Score** — vom LLM vergebene Zahl 1–10, die die Relevanz eines Artikels für
+- **Relevanz-Score** — vom LLM, bei BSI-Meldungen der Stufen „kritisch“, „mittel“ und
+  „niedrig“ per Regel vergebene Zahl 1–10, die die Relevanz eines Artikels für
   die Zielperson „CIO im Immobiliensektor" ausdrückt.
 - **Schwellenwert** — der Score-Grenzwert 7; Artikel darunter werden verworfen.
 - **Briefing** — das tägliche, kategorisierte Markdown-Dokument aus den Top-Artikeln,
   zugestellt per Telegram.
+- **Kritische BSI-Warnung** — ein Artikel der Quelle BSI, dessen Titel die Stufe
+  „[kritisch]“ trägt; erscheint im eigenen BSI-Block des Briefings.
 - **Kategorie** — „Real Estate & ESG" oder „Enterprise IT & Cyber"; jedem Artikel im
   Briefing eindeutig zugeordnet.
 - **Deep Dive** — der interaktive Chat-Befehl, der eine vertiefte Zusammenfassung einer
@@ -124,7 +127,9 @@ Das System bewertet jeden abgerufenen Artikel auf einer Skala von 1–10 hinsich
 seiner Relevanz für die Ziel-Persona.
 
 **Consequences (testable):**
-- Jeder Artikel erhält genau einen Relevanz-Score vor der Filterung.
+- Jeder Artikel erhält genau einen Relevanz-Score vor der Filterung. Kritische
+  BSI-Warnungen erhalten ohne LLM-Aufruf den Score 10, BSI-Meldungen der Stufen
+  „mittel“ und „niedrig“ den Score 1.
 - Die Bewertungskriterien berücksichtigen die in §2.1 genannten Themenfelder
   (Enterprise-IT, Immobilien-Assets, ESG, PropTech, Security).
 
@@ -152,6 +157,14 @@ kategorisiert in „Real Estate & ESG" und „Enterprise IT & Cyber".
 - Jeder Artikel im Briefing ist genau einer der beiden Kategorien zugeordnet.
 - Das Briefing enthält zwischen 3 und 5 Artikeln, sofern mindestens 3 Artikel den
   Schwellenwert erreichen.
+- Kritische BSI-Warnungen stehen mit Titel und Link in einem eigenen Block vor den
+  Nachrichten. Sie zählen nicht zu den höchstens 5 Artikeln und erscheinen auch bei
+  einem LLM-Ausfall.
+- Passen nicht alle Warnungen in die Nachricht, nennt das Briefing die Anzahl der
+  übrigen; diese folgen als Erste in den nächsten Briefings.
+- BSI-Meldungen der Stufen „mittel“ und „niedrig“ erscheinen nie im Briefing. Übrige
+  BSI-Meldungen (vor allem „hoch“) belegen nur Plätze, die andere relevante
+  Nachrichten frei lassen.
 
 #### FR-6: Pünktliche Zustellung
 
@@ -174,6 +187,9 @@ keine Nachricht zu senden.
   explizite Leer-Nachricht — niemals Stille.
 - Die Leer-Nachricht unterscheidet sich erkennbar von einem Systemausfall (z. B. durch
   klaren Hinweistext), damit der CIO nicht fälschlich einen Fehler vermutet.
+- Gibt es nur kritische BSI-Warnungen, enthält die Nachricht den BSI-Block und den
+  Hinweis, dass es keine weiteren relevanten Nachrichten gibt. Konnten Nachrichten nicht
+  bewertet werden, sagt die Nachricht stattdessen genau das.
 
 **Feature-specific NFRs:**
 - Diese Garantie ist zentral für das Vertrauens-Versprechen aus dem Brief
@@ -200,6 +216,8 @@ Briefing (z. B. per Nummer/Titel).
 
 - Liefert eine Quelle keinen lesbaren Artikeltext (derzeit BSI und Golem), antwortet der
   Bot mit einer verständlichen Meldung und dem Link, statt Inhalte zu erfinden.
+- Die Nummern beziehen sich nur auf die Nachrichten. Zu einer Warnung aus dem BSI-Block
+  (per Titel oder Link) antwortet der Bot mit einer Erklärung und dem Link.
 
 **Out of Scope:**
 - Keine Umgehung von Paywalls (siehe Guardrails, §Constraints).
