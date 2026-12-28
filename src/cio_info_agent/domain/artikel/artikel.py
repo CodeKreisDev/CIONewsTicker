@@ -17,15 +17,13 @@ from cio_info_agent.domain.artikel.artikel_status import ArtikelStatus
 from cio_info_agent.domain.artikel.exception.ungueltiger_zustandsuebergang_error import (
     UngueltigerZustandsuebergangError,
 )
+from cio_info_agent.domain.artikel.kritikalitaet import Kritikalitaet
 from cio_info_agent.domain.artikel.quelle import Quelle
 from cio_info_agent.domain.artikel.relevanz_score import RelevanzScore
 
 _MAX_ALTER = timedelta(days=3)
 # Security advisories stay important for longer than news.
 _MAX_ALTER_JE_QUELLE = {Quelle.BSI: timedelta(days=7)}
-# Severity labels in the titles of the BSI advisories.
-_KRITISCH = re.compile(r"\[kritisch\]", re.IGNORECASE)
-_GERINGFUEGIG = re.compile(r"\[(?:mittel|niedrig)\]", re.IGNORECASE)
 # Labels with which the sources mark advertising at the start of a title.
 _WERBUNG = re.compile(r"\s*(?:heise-Angebot|Anzeige)\s*:", re.IGNORECASE)
 
@@ -98,17 +96,18 @@ class Artikel:
         """Return True if the source itself labels the article as advertising."""
         return _WERBUNG.match(self.titel) is not None
 
+    @property
+    def kritikalitaet(self) -> Kritikalitaet | None:
+        """Return the severity of a BSI advisory; other sources do not rate any."""
+        return Kritikalitaet.aus_titel(self.titel) if self.quelle == Quelle.BSI else None
+
     def ist_kritische_warnung(self) -> bool:
         """Return True for a security advisory that the BSI rates as critical."""
-        return self.quelle == Quelle.BSI and _KRITISCH.search(self.titel) is not None
+        return self.kritikalitaet == Kritikalitaet.KRITISCH
 
     def ist_geringfuegige_warnung(self) -> bool:
         """Return True for a security advisory that the BSI rates as medium or low."""
-        return (
-            self.quelle == Quelle.BSI
-            and _GERINGFUEGIG.search(self.titel) is not None
-            and not self.ist_kritische_warnung()
-        )
+        return self.kritikalitaet in (Kritikalitaet.MITTEL, Kritikalitaet.NIEDRIG)
 
     def bewerte(self, score: RelevanzScore) -> "Artikel":
         """Record a relevance score, transitioning EINGEGANGEN -> BEWERTET.

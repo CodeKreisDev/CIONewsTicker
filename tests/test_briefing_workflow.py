@@ -155,7 +155,7 @@ def test_briefing_mentions_relevant_articles_beyond_the_top_five(repos, anzahl, 
     BriefingService(repo, FakeLLM()).erstelle(DATE)
     _, hinweis, entries = repo.lade(DATE)
     assert hinweis == (zeile or "")
-    assert formatiere_briefing(hinweis, entries).count("nicht aufgenommen") == (1 if zeile else 0)
+    assert formatiere_briefing(DATE, hinweis, entries).count("nicht aufgenommen") == (1 if zeile else 0)
 
 
 def test_llm_outage_during_synthesis_stops_early_and_keeps_the_rest(repos) -> None:
@@ -212,7 +212,7 @@ def test_many_skipped_articles_still_fit_into_one_telegram_message(repos) -> Non
     # Articles that are only counted were not delivered and stay candidates.
     assert len(artikel_repo.lies_alle_mit_status(ArtikelStatus.BEWERTET)) == 14
     # Telegram counts the text after parsing: without link targets and escapes.
-    sichtbar = re.sub(r"\]\(https?://[^)]*\)", "]", formatiere_briefing(hinweis, entries))
+    sichtbar = re.sub(r"\]\(https?://[^)]*\)", "]", formatiere_briefing(DATE, hinweis, entries))
     assert len(sichtbar.replace("\\", "")) <= 4096
 
 
@@ -264,8 +264,8 @@ def test_escaped_formatting_and_numbering(tmp_path) -> None:
     repo = BriefingRepository(connection)
     BriefingService(repo, FakeLLM()).erstelle(DATE)
     _, text, entries = repo.lade(DATE)
-    formatted = formatiere_briefing(text, entries)
-    assert "1\\. [Artikel 1](https://example.com/1)" in formatted
+    formatted = formatiere_briefing(DATE, text, entries)
+    assert "*1\\. [Artikel 1](https://example.com/1)*" in formatted
     assert "Enterprise IT & Cyber" in formatted
     assert "Zusammenfassung Artikel 1" in formatted
     connection.close()
@@ -287,7 +287,8 @@ def test_delivery_is_sent_once_and_weekends_are_skipped(tmp_path) -> None:
     runtime.zustellen(NOW)
     runtime.zustellen(NOW)
     runtime.zustellen(datetime(2026, 11, 29, 6, tzinfo=timezone.utc))
-    assert sent == ["Kein relevantes Briefing heute\\."]
+    assert len(sent) == 1
+    assert sent[0].endswith("\n\nℹ️ Kein relevantes Briefing heute\\.")
     connection = create_connection(db)
     assert BriefingRepository(connection).lade(DATE)[0] == "versendet"
     connection.close()
@@ -466,7 +467,7 @@ def test_warnings_beyond_the_message_limit_follow_in_the_next_briefing(repos) ->
         gemeldet += [a.link for a in warnungen]
         offen = 20 - len(gemeldet)
         assert ("weitere kritische BSI-Warnung" in hinweis) == (offen > 0)
-        nachricht = formatiere_briefing(hinweis, entries, warnungen)
+        nachricht = formatiere_briefing(datum, hinweis, entries, warnungen)
         assert sichtbare_laenge(nachricht) <= 4096
         assert warnungen or not offen
     assert len(gemeldet) == len(set(gemeldet)) == 20
@@ -501,7 +502,7 @@ def test_warnings_use_all_the_space_that_the_news_leave(repos) -> None:
         datum = DATE + timedelta(days=tag)
         service.erstelle(datum, True, "Hinweis: 100 Artikel konnten nicht bewertet werden.")
         _, text, entries = repo.lade(datum)
-        laengen.append(sichtbare_laenge(formatiere_briefing(text, entries, repo.warnungen(datum))))
+        laengen.append(sichtbare_laenge(formatiere_briefing(datum, text, entries, repo.warnungen(datum))))
     # Another warning of about 105 units would not have fitted.
     assert all(3880 < laenge <= 4000 for laenge in laengen)
     assert len(repo.warnungen(DATE + timedelta(days=1))) > len(repo.warnungen(DATE)) > 10

@@ -154,6 +154,14 @@ def test_sichtbarer_gekuerzter_titel_ist_eindeutig_referenzierbar() -> None:
     assert source.geladene_links == ["https://example.com/long"]
 
 
+@pytest.mark.parametrize("referenz", ["[NEU] [hoch] PHP: Lücke", "[NEU] PHP: Lücke"])
+def test_titel_ist_mit_und_ohne_bsi_stufe_referenzierbar(referenz: str) -> None:
+    artikel = _artikel("[NEU] [hoch] PHP: Lücke", "https://example.com/php")
+    service, _, source, _ = _service([artikel])
+    service.beantworte(referenz, _DATUM)
+    assert source.geladene_links == [artikel.link]
+
+
 def test_mehrdeutiger_gekuerzter_titel_verlangt_nummer() -> None:
     praefix = "A" * 120
     service, _, source, _ = _service([

@@ -162,6 +162,12 @@ def bot(umgebung, monkeypatch) -> FakeBot:
     return fake
 
 
+def _text_unter_dem_kopf(nachricht: str) -> str:
+    kopf, text = nachricht.split("\n\nℹ️ ")
+    assert kopf.startswith("📰 *Dein CIO\\-Briefing*\n")
+    return text
+
+
 def _verursacht(fehler: Exception, ursache: Exception) -> Exception:
     fehler.__cause__ = ursache
     return fehler
@@ -174,7 +180,7 @@ def test_message_is_sent_as_markdown_to_the_configured_chat(umgebung, bot) -> No
     assert len(bot.gesendet) == 1
     assert bot.gesendet[0]["chat_id"] == "123"
     assert bot.gesendet[0]["parse_mode"] == "MarkdownV2"
-    assert "1\\. [A](https://example.com/A)\nKurzfassung A" in bot.gesendet[0]["text"]
+    assert "*1\\. [A](https://example.com/A)*\n⭐ Relevanz 8/10\n>Kurzfassung A" in bot.gesendet[0]["text"]
 
 
 @pytest.mark.parametrize("fehler", [
@@ -305,7 +311,7 @@ def test_hanging_preparation_leads_to_one_failure_notice(umgebung, monkeypatch) 
     umgebung.llm.fasse_zusammen = ueberholt
     umgebung.runtime.vorbereiten(um(6, 45))
     umgebung.runtime.zustellen(um(7, 30))
-    assert umgebung.gesendet == [FEHLERNACHRICHT]
+    assert [_text_unter_dem_kopf(n) for n in umgebung.gesendet] == [FEHLERNACHRICHT]
     assert umgebung.artikel(ArtikelStatus.BEWERTET) == ["A"]
 
 
@@ -329,7 +335,7 @@ def test_failed_preparation_sends_one_failure_notice_without_repeated_llm_cost(u
     umgebung.runtime.zustellen(um(7))
     aufrufe = umgebung.llm.aufrufe
     umgebung.runtime.zustellen(um(7, 5))
-    assert umgebung.gesendet == [FEHLERNACHRICHT]
+    assert [_text_unter_dem_kopf(n) for n in umgebung.gesendet] == [FEHLERNACHRICHT]
     assert umgebung.llm.aufrufe == aufrufe
     assert umgebung.artikel(ArtikelStatus.BEWERTET) == ["A"]
 
@@ -371,7 +377,7 @@ def test_outage_without_stored_articles_gives_the_explicit_empty_message(umgebun
     umgebung.runtime.vorbereiten(um(6, 45))
     umgebung.runtime.zustellen(um(7))
     umgebung.runtime.zustellen(um(7, 5))
-    assert umgebung.gesendet == [
+    assert [_text_unter_dem_kopf(n) for n in umgebung.gesendet] == [
         "Kein relevantes Briefing heute\\. Hinweis: Alle Nachrichtenquellen waren nicht erreichbar\\."
     ]
 
@@ -383,7 +389,7 @@ def test_outage_message_survives_failing_scoring_of_stored_articles(umgebung) ->
     umgebung.llm.scores["A"] = LLMNichtErreichbarError("x")
     umgebung.runtime.zustellen(um(7))
     assert len(umgebung.gesendet) == 1
-    assert umgebung.gesendet[0].startswith("Kein relevantes Briefing heute\\.")
+    assert _text_unter_dem_kopf(umgebung.gesendet[0]).startswith("Kein relevantes Briefing heute\\.")
     assert "1 Artikel konnte nicht bewertet werden" in umgebung.gesendet[0]
 
 
@@ -431,7 +437,7 @@ def test_lasting_llm_outage_is_not_reported_as_nothing_relevant(umgebung, feeds_
     umgebung.runtime.zustellen(um(7))
     aufrufe = umgebung.llm.aufrufe
     umgebung.runtime.zustellen(um(7, 5))
-    assert umgebung.gesendet == [FEHLERNACHRICHT]
+    assert [_text_unter_dem_kopf(n) for n in umgebung.gesendet] == [FEHLERNACHRICHT]
     assert umgebung.llm.aufrufe == aufrufe
 
 
@@ -453,7 +459,7 @@ def test_nothing_relevant_gives_the_explicit_empty_message(umgebung) -> None:
     umgebung.llm.scores["A"] = 2
     umgebung.runtime.vorbereiten(um(4))
     umgebung.runtime.zustellen(um(7))
-    assert umgebung.gesendet == [
+    assert [_text_unter_dem_kopf(n) for n in umgebung.gesendet] == [
         "Kein relevantes Briefing heute\\. Die verfügbaren Nachrichtenquellen wurden geprüft\\."
     ]
 
@@ -464,7 +470,7 @@ def test_one_unscorable_article_among_irrelevant_ones_is_no_failure(umgebung) ->
     umgebung.runtime.vorbereiten(um(4))
     umgebung.runtime.zustellen(um(7))
     assert len(umgebung.gesendet) == 1
-    assert umgebung.gesendet[0].startswith("Kein relevantes Briefing heute\\.")
+    assert _text_unter_dem_kopf(umgebung.gesendet[0]).startswith("Kein relevantes Briefing heute\\.")
     assert "1 Artikel konnte nicht bewertet werden" in umgebung.gesendet[0]
 
 
@@ -474,7 +480,7 @@ def test_failed_scoring_of_every_article_sends_the_failure_notice(umgebung) -> N
     with pytest.raises(RuntimeError, match="Scoring"):
         umgebung.runtime.vorbereiten(um(4))
     umgebung.runtime.zustellen(um(7))
-    assert umgebung.gesendet == [FEHLERNACHRICHT]
+    assert [_text_unter_dem_kopf(n) for n in umgebung.gesendet] == [FEHLERNACHRICHT]
 
 
 def test_newest_articles_of_one_run_win_with_equal_scores(umgebung) -> None:
@@ -546,7 +552,7 @@ def test_article_without_a_usable_summary_is_named_only_once(umgebung, simuliere
     assert ["example\\.com/Abgelehnt" in n for n in umgebung.gesendet] == [True, False, False]
     assert "Kurzfassung Gut" in umgebung.gesendet[0]
     leer = "Kein relevantes Briefing heute\\. Die verfügbaren Nachrichtenquellen wurden geprüft\\."
-    assert umgebung.gesendet[1:] == [leer, leer]
+    assert [_text_unter_dem_kopf(n) for n in umgebung.gesendet[1:]] == [leer, leer]
 
 
 def test_named_article_is_not_sent_again_when_its_summary_works_later(umgebung, simuliere_tag) -> None:

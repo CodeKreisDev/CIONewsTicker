@@ -30,7 +30,11 @@ from cio_info_agent.application.ports.llm_port import (
     LLMNichtErreichbarError,
     LLMPort,
 )
-from cio_info_agent.application.services.briefing_format import sichtbarer_titel, warnungstitel
+from cio_info_agent.application.services.briefing_format import (
+    nachrichtentitel,
+    sichtbarer_titel,
+    warnungstitel,
+)
 from cio_info_agent.domain.artikel.artikel import Artikel
 
 _NUMMER_PATTERN = re.compile(r"^(?:nr\.?\s*|#)?\s*(\d+)\.?$", re.IGNORECASE)
@@ -226,13 +230,11 @@ class DeepDiveService:
         treffer = [
             (position, artikel)
             for position, artikel in enumerate(artikel_liste, start=1)
-            if (
-                _normalisiere_titel(artikel.titel) == gesucht
-                or (
-                    sichtbarer_titel(artikel.titel) != artikel.titel
-                    and _normalisiere_titel(sichtbarer_titel(artikel.titel)) == gesucht
+            if gesucht in {
+                _normalisiere_titel(titel) for titel in (
+                    artikel.titel, sichtbarer_titel(artikel.titel), nachrichtentitel(artikel.titel),
                 )
-            )
+            }
         ]
         if len(treffer) == 1:
             return _Aufloesung(artikel=treffer[0][1])

@@ -126,7 +126,7 @@ class BriefingService:
             hinweise = [*einleitung, *hinweise]
         trenner = "\n" if kandidaten else " "
         text, warnungen = _mit_passenden_warnungen(
-            trenner.join(h for h in hinweise if h), trenner, eintraege, kritische,
+            datum, trenner.join(h for h in hinweise if h), trenner, eintraege, kritische,
         )
         erledigt = tuple(a.nicht_auswaehlen() for a in [*nicht_ausgewaehlt, *genannt])
         return self._repository.erstelle(
@@ -192,14 +192,15 @@ def _hinweis_uebersprungen(uebersprungen: list[Artikel]) -> tuple[str, list[Arti
 
 
 def _mit_passenden_warnungen(
-    text: str, trenner: str, eintraege: list[BriefingEintrag], kritische: list[Artikel],
+    datum: date, text: str, trenner: str, eintraege: list[BriefingEintrag],
+    kritische: list[Artikel],
 ) -> tuple[str, list[Artikel]]:
     """Return the text and as many warnings as fit into the message, newest first."""
     for anzahl in range(min(len(kritische), _MAX_WARNUNGEN), 0, -1):
         warnungen = kritische[anzahl - 1::-1]
         spaetere = _hinweis_spaetere_warnungen(len(kritische) - anzahl)
         ganzer_text = trenner.join(t for t in (text, spaetere) if t)
-        nachricht = formatiere_briefing(ganzer_text, eintraege, warnungen)
+        nachricht = formatiere_briefing(datum, ganzer_text, eintraege, warnungen)
         if sichtbare_laenge(nachricht) <= _MAX_ZEICHEN_NACHRICHT:
             return ganzer_text, warnungen
     return text, []
