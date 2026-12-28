@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import re
 from datetime import date
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Mapping, Sequence
 
 from cio_info_agent.domain.artikel.kritikalitaet import Kritikalitaet, ohne_kritikalitaet
 from cio_info_agent.domain.artikel.link import ist_gueltiger_artikel_link
 from cio_info_agent.domain.artikel.relevanz_score import RelevanzScore
+from cio_info_agent.domain.betroffenheit.betroffenheit import Betroffenheit, BetroffenheitStufe
 from cio_info_agent.domain.briefing.briefing import MAX_ZUSAMMENFASSUNG_ZEICHEN, Kategorie
 
 if TYPE_CHECKING:
     from cio_info_agent.application.services.briefing_service import BriefingEintrag
     from cio_info_agent.domain.artikel.artikel import Artikel
+    from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 
 _WOCHENTAGE = (
     "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag",
@@ -24,6 +26,13 @@ _SYMBOL_JE_STUFE = {
     Kritikalitaet.HOCH: "🟠",
     Kritikalitaet.MITTEL: "🟡",
     Kritikalitaet.NIEDRIG: "🟢",
+}
+_SYMBOL_JE_BETROFFENHEIT = {
+    BetroffenheitStufe.BETROFFEN: "🛑",
+    BetroffenheitStufe.ZU_PRUEFEN: "⚠️",
+    BetroffenheitStufe.ERWAEHNT: "🔎",
+    BetroffenheitStufe.KEIN_TREFFER: "✅",
+    BetroffenheitStufe.NICHT_GEPRUEFT: "❔",
 }
 
 
@@ -88,12 +97,25 @@ def _bewertung(score: RelevanzScore | None, stufe: Kritikalitaet | None) -> str:
     return _escape(" · ".join(teile))
 
 
-def _nachricht(nummer: int, eintrag: BriefingEintrag) -> str:
+def _scan_zeile(betroffenheit: Betroffenheit | None) -> str:
+    if betroffenheit is None:
+        return ""
+    return _escape(f"{_SYMBOL_JE_BETROFFENHEIT[betroffenheit.stufe]} {betroffenheit.text}")
+
+
+def _warnung(artikel: Artikel, betroffenheit: Betroffenheit | None) -> str:
+    zeile = f"• {_link(warnungstitel(artikel.titel), artikel.link)}"
+    scan = _scan_zeile(betroffenheit)
+    return f"{zeile}\n{scan}" if scan else zeile
+
+
+def _nachricht(nummer: int, eintrag: BriefingEintrag, betroffenheit: Betroffenheit | None) -> str:
     artikel = eintrag.artikel
     text = begrenze_utf16(eintrag.zusammenfassung, MAX_ZUSAMMENFASSUNG_ZEICHEN)
     zeilen = [
         f"*{nummer}\\. {_link(nachrichtentitel(artikel.titel), artikel.link)}*",
         _bewertung(artikel.relevanz_score, artikel.kritikalitaet),
+        _scan_zeile(betroffenheit),
         # Every line of a quote needs its own marker.
         *(f">{_escape(zeile)}" for zeile in text.splitlines()),
     ]
@@ -103,7 +125,9 @@ def _nachricht(nummer: int, eintrag: BriefingEintrag) -> str:
 def formatiere_briefing(
     datum: date, leertext: str, eintraege: list[BriefingEintrag],
     warnungen: Sequence[Artikel] = (),
+    betroffenheit: Mapping[ArtikelId, Betroffenheit] | None = None,
 ) -> str:
+    betroffenheit = betroffenheit or {}
     tag = f"{_WOCHENTAGE[datum.weekday()]}, {datum:%d.%m.%Y}"
     bloecke = [f"📰 *Dein CIO\\-Briefing*\n{_escape(tag)}"]
     if warnungen:
@@ -111,11 +135,12 @@ def formatiere_briefing(
             "🚨 *Kritische BSI\\-Warnungen*",
             # By rule, all of them have the highest score.
             _bewertung(RelevanzScore.hoechster(), Kritikalitaet.KRITISCH),
-            *(f"• {_link(warnungstitel(a.titel), a.link)}" for a in warnungen),
+            *(_warnung(a, betroffenheit.get(a.id)) for a in warnungen),
         ]))
     for kategorie in Kategorie:
         passende = [
-            _nachricht(i, e) for i, e in enumerate(eintraege, 1) if e.kategorie == kategorie.value
+            _nachricht(i, e, betroffenheit.get(e.artikel.id))
+            for i, e in enumerate(eintraege, 1) if e.kategorie == kategorie.value
         ]
         if passende:
             ueberschrift = f"{_SYMBOL_JE_KATEGORIE[kategorie]} *{_escape(kategorie.value)}*"

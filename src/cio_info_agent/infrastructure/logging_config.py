@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import traceback
 from datetime import datetime, timezone
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 
@@ -40,12 +42,26 @@ def _beschreibe_exception(exc: BaseException) -> dict[str, object]:
     return data
 
 
-def configure_logging() -> None:
-    handler = logging.StreamHandler()
-    handler.setFormatter(JsonFormatter())
+_MAX_BYTES_JE_DATEI = 5_000_000
+_ALTE_DATEIEN = 5
+
+
+def configure_logging(datei: Path | None = None) -> None:
+    """Log to the console and, if given, to a file of limited size."""
+    handler: list[logging.Handler] = []
+    # A background process on Windows has no console.
+    if sys.stderr is not None:
+        handler.append(logging.StreamHandler())
+    if datei is not None:
+        datei.parent.mkdir(parents=True, exist_ok=True)
+        handler.append(RotatingFileHandler(
+            datei, maxBytes=_MAX_BYTES_JE_DATEI, backupCount=_ALTE_DATEIEN, encoding="utf-8",
+        ))
     root = logging.getLogger()
     root.handlers.clear()
-    root.addHandler(handler)
+    for ziel in handler:
+        ziel.setFormatter(JsonFormatter())
+        root.addHandler(ziel)
     root.setLevel(logging.INFO)
     # HTTP client request logs can include URL paths containing bot tokens.
     logging.getLogger("httpx").setLevel(logging.WARNING)

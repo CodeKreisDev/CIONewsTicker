@@ -155,7 +155,7 @@ class FakeBot:
 
 
 @pytest.fixture
-def bot(umgebung, monkeypatch) -> FakeBot:
+def bot(umgebung, monkeypatch, echte_telegram_pruefung) -> FakeBot:
     fake = FakeBot()
     monkeypatch.setattr(module, "Bot", fake)
     del umgebung.runtime._sende
@@ -207,6 +207,7 @@ def test_certain_delivery_failure_is_retried_without_llm_calls(umgebung, bot, fe
 
 @pytest.mark.parametrize("fehler", [TimedOut(), NetworkError("x"), OSError("x")])
 def test_failure_before_sending_is_always_certain(umgebung, bot, fehler) -> None:
+    umgebung.runtime.vorbereiten(um(4))
     bot.initialisierungsfehler = fehler
     umgebung.runtime.zustellen(um(7))
     assert umgebung.briefing()[0] == "bereit"
@@ -249,6 +250,7 @@ def test_errors_of_the_real_telegram_client_are_classified(
         Bot, request=HTTPXRequest(httpx_kwargs={"transport": transport}),
     ))
     del umgebung.runtime._sende
+    umgebung.runtime.vorbereiten(um(4))
     umgebung.runtime.zustellen(um(7))
     assert umgebung.briefing()[0] == status
 
@@ -268,6 +270,101 @@ def test_late_start_prepares_and_delivers_the_real_briefing(umgebung) -> None:
     umgebung.runtime.zustellen(um(8))
     assert len(umgebung.gesendet) == 1
     assert "Kurzfassung A" in umgebung.gesendet[0]
+
+
+def test_without_a_connection_nothing_is_prepared_until_it_is_back(umgebung, bot) -> None:
+    umgebung.feed_mit("A")
+    umgebung.feeds.ausgefallen = True
+    bot.initialisierungsfehler = NetworkError("x")
+    umgebung.runtime.zustellen(um(8))
+    assert umgebung.briefing() is None
+    assert (umgebung.feeds.abrufe, umgebung.llm.aufrufe) == (0, 0)
+
+    umgebung.feeds.ausgefallen = False
+    bot.initialisierungsfehler = None
+    umgebung.runtime.zustellen(um(8, 5))
+    assert len(bot.gesendet) == 1
+    assert "Kurzfassung A" in bot.gesendet[0]["text"]
+
+
+def test_articles_of_a_briefing_that_was_never_delivered_come_the_next_day(
+    umgebung, bsi_warnung,
+) -> None:
+    umgebung.feed_mit("A")
+    umgebung.runtime.vorbereiten(um(4))
+    dienstag = date(2026, 12, 1)
+    umgebung.feed_mit("B")
+    umgebung.runtime.vorbereiten(um(4, tag=dienstag))
+    umgebung.runtime.zustellen(um(7, tag=dienstag))
+    assert umgebung.briefing()[0] == "verfallen"
+    assert len(umgebung.gesendet) == 1
+    for text in ("Kurzfassung A", "Kurzfassung B", "PHP: Lücke"):
+        assert text in umgebung.gesendet[0]
+
+
+@pytest.mark.parametrize("fehler", [None, TimedOut()])
+def test_articles_that_were_or_may_have_been_delivered_never_come_again(umgebung, fehler) -> None:
+    umgebung.feed_mit("A")
+    umgebung.sendefehler = fehler
+    umgebung.runtime.zustellen(um(7))
+    umgebung.sendefehler = None
+    umgebung.runtime.zustellen(um(7, tag=date(2026, 12, 1)))
+    assert "Kurzfassung A" not in umgebung.gesendet[-1]
+    assert umgebung.artikel(ArtikelStatus.IM_BRIEFING) == ["A"]
+
+
+# --- Reports to the external monitor ---
+
+
+@pytest.fixture
+def meldungen(umgebung, monkeypatch) -> list[bool]:
+    ergebnis: list[bool] = []
+    umgebung.runtime.config = AppConfig(
+        "token", "123", "key", alarm_url_briefing="https://monitor.example/x",
+    )
+    monkeypatch.setattr(
+        module, "melde", lambda url, erfolgreich: ergebnis.append((url, erfolgreich)[1]),
+    )
+    return ergebnis
+
+
+def test_only_a_delivered_briefing_is_reported(umgebung, meldungen) -> None:
+    umgebung.feed_mit("A")
+    umgebung.runtime.pflegen(um(6))
+    umgebung.runtime.vorbereiten(um(6, 45))
+    umgebung.runtime.pflegen(um(6, 50))
+    assert meldungen == []
+    umgebung.runtime.zustellen(um(7))
+    umgebung.runtime.pflegen(um(7, 5))
+    umgebung.runtime.pflegen(um(8, tag=date(2026, 11, 29)))
+    assert meldungen == [True]
+
+
+def test_uncertain_delivery_stays_unreported_so_that_the_monitor_raises_the_alarm(
+    umgebung, meldungen,
+) -> None:
+    umgebung.sendefehler = TimedOut()
+    umgebung.runtime.zustellen(um(7))
+    umgebung.runtime.pflegen(um(7, 5))
+    assert meldungen == []
+
+
+def test_failure_notice_is_reported_as_a_failure(umgebung, meldungen) -> None:
+    umgebung.feed_mit("A")
+    umgebung.llm.zusammenfassung_fehler = LLMNichtErreichbarError("x")
+    umgebung.runtime.zustellen(um(7))
+    umgebung.runtime.pflegen(um(7, 5))
+    assert meldungen == [False]
+
+
+def test_failed_backup_does_not_stop_the_report(umgebung, meldungen, monkeypatch) -> None:
+    def voll(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(module, "sichere_einmal_taeglich", voll)
+    umgebung.runtime.zustellen(um(7))
+    umgebung.runtime.pflegen(um(7, 5))
+    assert meldungen == [True]
 
 
 def test_delivery_waits_for_a_running_preparation(umgebung, monkeypatch) -> None:

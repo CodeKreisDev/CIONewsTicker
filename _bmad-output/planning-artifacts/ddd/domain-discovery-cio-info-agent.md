@@ -66,6 +66,7 @@ Architektur und Code:*
 | **Briefing** | Das tägliche, kategorisierte Markdown-Dokument aus den Top-Artikeln. | Das Dokument, das der CIO um 07:00 Uhr erhält. |
 | **Kritische BSI-Warnung** | Artikel der Quelle BSI mit der Stufe „[kritisch]" im Titel; steht im eigenen Block des Briefings. | „[NEU] [kritisch] PHP: Schwachstelle". |
 | **Kritikalität** | Stufe, mit der das BSI eine Meldung im Titel kennzeichnet: „kritisch", „hoch", „mittel" oder „niedrig". Andere Quellen vergeben keine. | „[NEU] [hoch] PHP: Schwachstelle" → hoch. |
+| **Betroffenheit** | Ergebnis des Abgleichs einer Meldung mit den Bestandteilen eines konfigurierten Repositorys: betroffen, zu prüfen, erwähnt, kein Treffer oder nicht geprüft. Ein „nicht betroffen" gibt es bewusst nicht. | „prüfen: nutzt beispielpaket 1.2.0". |
 | **Kategorie** | „Real Estate & ESG" oder „Enterprise IT & Cyber". | Ein PropTech-Artikel → „Real Estate & ESG". |
 | **Deep Dive** | Interaktiver Befehl für eine vertiefte Zusammenfassung eines Briefing-Artikels. | `"Deep Dive 2"` für Artikel Nr. 2 im heutigen Briefing. |
 | **Whitelisting** | Beschränkung des Bots auf genau eine Telegram-Chat-ID. | Nachrichten von anderen Chat-IDs werden ignoriert. |
@@ -179,7 +180,10 @@ Eingegangen → Bewertet → Verworfen
   Top-5-Auswahl berücksichtigt wird. Kritische BSI-Warnungen wechseln ohne
   Top-5-Auswahl; passen sie nicht in die Nachricht, bleiben sie bis zu einem der
   nächsten Briefings „Bewertet".
-- **ImBriefing** ist ein Endzustand: Ein gemeldeter Link wird nie erneut gemeldet.
+- **ImBriefing** ist nach der Zustellung ein Endzustand: Ein gemeldeter Link wird nie erneut
+  gemeldet.
+- **ImBriefing → Bewertet:** automatisch bei der nächsten Vorbereitung, wenn das Briefing
+  eines früheren Tages nie zugestellt wurde (Versandstatus „verfallen").
 
 ---
 

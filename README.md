@@ -35,11 +35,80 @@ Optional environment variables:
 | `CIO_DB_PATH` | `data/cionews.db` | Shared SQLite database path |
 | `LLM_PROVIDER` | automatic | `anthropic` or `openai`; defaults to Anthropic when `ANTHROPIC_API_KEY` is present, otherwise OpenAI |
 | `LLM_MODEL` | `claude-haiku-4-5` for Anthropic; `gpt-5.6-luna` for OpenAI | Provider model for scoring and summaries |
+| `HEALTHCHECK_BRIEFING_URL`, `HEALTHCHECK_BOT_URL` | — | Addresses of the external monitor, see [Alarm](#alarm) |
+| `CIO_BACKUP_DIR` | `sicherungen` next to the database | Folder for the daily backups |
+| `SCAN_REPO_URL` | — | Repository to compare with the news, see [Repository scan](#repository-scan) |
 | `LLM_API_KEY` | — | OpenAI API key, required only for the OpenAI provider |
 
 Use the same database and environment in both processes. Configure a model
 available to your provider account, and set a provider-side spending limit:
 the application does not guarantee a monthly cost ceiling.
+
+## Permanent operation on Windows
+
+[`deploy/windows/dienste.ps1`](deploy/windows/dienste.ps1) installs the application for the
+current user, without administrator rights:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File deploy\windows\dienste.ps1 installieren
+```
+
+It copies the program to `%LOCALAPPDATA%\CIONewsticker`, together with `.env` and the
+database if that folder has none yet. From then on only that folder counts: change settings
+in its `.env` and apply them with `neustart`. Changes in this repository take effect with the
+next `installieren`. Do not start the processes from the repository folder as well.
+
+The Windows Task Scheduler starts both processes at logon and starts them again within five
+minutes if one has ended. Other actions: `status`, `neustart`, `stoppen`, `entfernen`, and
+`wiederherstellen -Sicherung <file>`. After restoring a backup from before today's delivery,
+today's briefing is sent again.
+
+Nothing runs while the computer is off, asleep or logged off. The briefing then follows within
+about five minutes after it is back online, on the same weekday until 23:55. Articles of a
+prepared briefing that was never delivered are candidates for the next one. `CIO_DB_PATH` is
+not supported by the script.
+
+### Alarm
+
+Create two checks at [Healthchecks.io](https://healthchecks.io), both with a *Cron* schedule,
+time zone `Europe/Berlin`, and put their ping URLs into `.env`:
+
+| Variable | Schedule | Raises the alarm if |
+|----------|----------|---------------------|
+| `HEALTHCHECK_BRIEFING_URL` | `0 7 * * 1-5` | no briefing was delivered, only the failure notice was sent, or the delivery is uncertain |
+| `HEALTHCHECK_BOT_URL` | `0 7 * * 1-5` | the bot is not running or cannot reach Telegram |
+
+The grace time decides when the e-mail is sent: with 3 hours, at 10:00. Only the address is
+called; no content is transmitted. After the next `neustart`, make sure that Healthchecks.io
+shows a first ping for both checks: a check that was never called raises no alarm. Before
+holidays, stop the application or switch the computer off first and pause the checks then,
+because every ping ends the pause.
+
+### Backups
+
+The scheduler backs up the database once a day and keeps the latest 14 copies. They are on the
+same disk unless `CIO_BACKUP_DIR` names another one.
+
+## Repository scan
+
+With `SCAN_REPO_URL`, every article of the briefing is compared with the components of that
+repository: npm packages from `pnpm-lock.yaml`, Docker images, GitHub Actions, the Node.js
+version, and mentions in the source code. The operating system and the packages inside Docker
+images are not examined, so news about Linux distributions usually give no match.
+
+| Mark | Meaning |
+|------|---------|
+| 🛑 betroffen | A component is used in a version that the article names as vulnerable. |
+| ⚠️ prüfen | The product or a client for it is used, but the version is unclear or not in the stated range. |
+| 🔎 erwähnt | The product only occurs in the source code. |
+| ✅ kein Treffer | Nothing found. This is no proof that the repository is unaffected. |
+| ❔ nicht geprüft | The repository or the LLM was not available. |
+
+The LLM only reads the public article and names the affected products. The comparison runs on
+this computer; nothing about the repository is sent to the LLM. The results are part of the
+Telegram message. The repository is cloned with the credentials that Git has stored for the
+user into the data folder and deleted after the scan, or at the next start if the scan was
+interrupted.
 
 ## Running
 
@@ -63,8 +132,9 @@ All times are Europe/Berlin; public holidays are not excluded.
 
 If the scheduler starts late, it catches up the preparation or the delivery of
 the current weekday. The bot uses Telegram long polling, not a webhook.
-Configure the operating system to restart both processes after failure or
-reboot. Run only one scheduler and one bot listener.
+A second scheduler or bot on the same database ends immediately.
+`uv run python -m cio_info_agent status` shows the state; `--log-dir <folder>` also writes
+the log to files of limited size.
 
 The CIO can send `Deep Dive 1`, `Deep Dive <exact title>`, or
 `Deep Dive <article URL>` for an article in the current day's delivered
@@ -73,7 +143,7 @@ ignored. A message explains an inaccessible source instead of bypassing a
 paywall. BSI and Golem pages currently provide no readable article text, so a
 Deep Dive on them returns an explanation and the link.
 
-SQLite is used in WAL mode. Back up the database and monitor process logs.
+SQLite is used in WAL mode.
 Feed failures and incomplete scoring are logged and noted in the briefing. If all feeds fail, the
 daily message explicitly says so. If synthesis fails and there is no critical
 BSI warning, the scheduler sends a technical failure notice rather than

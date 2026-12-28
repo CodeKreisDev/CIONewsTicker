@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date
-from typing import Protocol
+from typing import Mapping, Protocol, Sequence
 
 from cio_info_agent.application.ports.llm_port import (
     LLMAntwortUngueltigError,
@@ -20,15 +20,17 @@ from cio_info_agent.application.services.briefing_format import (
 )
 from cio_info_agent.application.services.scoring_service import MAX_AUSFAELLE_IN_FOLGE
 from cio_info_agent.domain.artikel.artikel import Artikel
+from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 from cio_info_agent.domain.artikel.link import ist_gueltiger_artikel_link
 from cio_info_agent.domain.artikel.quelle import Quelle
+from cio_info_agent.domain.betroffenheit.betroffenheit import Betroffenheit
 from cio_info_agent.domain.briefing.briefing import MAX_ARTIKEL, BriefingPosition, Kategorie
 
 LOG = logging.getLogger(__name__)
 
 _QUELLEN_GEPRUEFT = "Die verfügbaren Nachrichtenquellen wurden geprüft."
 _ALLE_QUELLEN_AUSGEFALLEN = "Hinweis: Alle Nachrichtenquellen waren nicht erreichbar."
-_MAX_ZEICHEN_UEBERSPRUNGENE = 1200
+_MAX_ZEICHEN_UEBERSPRUNGENE = 600
 # Limits of one Telegram message: 4096 characters, less a reserve because a
 # rejected message would block the whole day, and 100 links or other entities,
 # of which the news, headings and hints need up to 60.
@@ -52,15 +54,26 @@ class BriefingRepositoryPort(Protocol):
         self, datum: date, eintraege: list[BriefingEintrag],
         nicht_ausgewaehlt: tuple[Artikel, ...], leertext: str,
         warnungen: tuple[Artikel, ...] = (),
+        betroffenheit: Mapping[ArtikelId, Betroffenheit] | None = None,
     ) -> bool:
         """Store the briefing; return False if one already exists for the date."""
         ...
 
 
+class BetroffenheitPort(Protocol):
+    def pruefe(self, artikel: Sequence[Artikel]) -> dict[ArtikelId, Betroffenheit]:
+        """Return one result per article, also if the scan fails."""
+        ...
+
+
 class BriefingService:
-    def __init__(self, repository: BriefingRepositoryPort, llm: LLMPort) -> None:
+    def __init__(
+        self, repository: BriefingRepositoryPort, llm: LLMPort,
+        betroffenheit: BetroffenheitPort | None = None,
+    ) -> None:
         self._repository = repository
         self._llm = llm
+        self._betroffenheit = betroffenheit
 
     def erstelle(
         self, datum: date, alle_quellen_ausgefallen: bool = False, hinweis: str = "",
@@ -103,6 +116,10 @@ class BriefingService:
         if llm_ausgefallen and not eintraege and not kritische:
             raise RuntimeError("No briefing candidate could be summarised.")
 
+        betroffenheit = self._betroffenheit.pruefe(
+            [*kritische[:_MAX_WARNUNGEN], *(e.artikel for e in eintraege)],
+        ) if self._betroffenheit else {}
+
         behandelt = {e.artikel.id for e in eintraege} | {a.id for a in uebersprungen}
         uebrige = [a for a in kandidaten if a.id not in behandelt]
         # After an LLM outage the briefing has free slots: the remaining
@@ -127,10 +144,12 @@ class BriefingService:
         trenner = "\n" if kandidaten else " "
         text, warnungen = _mit_passenden_warnungen(
             datum, trenner.join(h for h in hinweise if h), trenner, eintraege, kritische,
+            betroffenheit,
         )
         erledigt = tuple(a.nicht_auswaehlen() for a in [*nicht_ausgewaehlt, *genannt])
         return self._repository.erstelle(
             datum, eintraege, erledigt, text, tuple(a.ins_briefing_aufnehmen() for a in warnungen),
+            betroffenheit,
         )
 
     def _fasse_beste_zusammen(
@@ -193,14 +212,16 @@ def _hinweis_uebersprungen(uebersprungen: list[Artikel]) -> tuple[str, list[Arti
 
 def _mit_passenden_warnungen(
     datum: date, text: str, trenner: str, eintraege: list[BriefingEintrag],
-    kritische: list[Artikel],
+    kritische: list[Artikel], betroffenheit: Mapping[ArtikelId, Betroffenheit],
 ) -> tuple[str, list[Artikel]]:
     """Return the text and as many warnings as fit into the message, newest first."""
     for anzahl in range(min(len(kritische), _MAX_WARNUNGEN), 0, -1):
         warnungen = kritische[anzahl - 1::-1]
         spaetere = _hinweis_spaetere_warnungen(len(kritische) - anzahl)
         ganzer_text = trenner.join(t for t in (text, spaetere) if t)
-        nachricht = formatiere_briefing(datum, ganzer_text, eintraege, warnungen)
+        nachricht = formatiere_briefing(
+            datum, ganzer_text, eintraege, warnungen, betroffenheit,
+        )
         if sichtbare_laenge(nachricht) <= _MAX_ZEICHEN_NACHRICHT:
             return ganzer_text, warnungen
     return text, []

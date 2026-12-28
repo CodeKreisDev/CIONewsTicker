@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Mapping
 from datetime import date, datetime, timezone
 
 from cio_info_agent.application.services.briefing_service import BriefingEintrag
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 from cio_info_agent.domain.artikel.artikel_status import ArtikelStatus
+from cio_info_agent.domain.betroffenheit.betroffenheit import Betroffenheit, BetroffenheitStufe
 from cio_info_agent.domain.briefing.briefing import Briefing, BriefingPosition, Kategorie
 from cio_info_agent.infrastructure.persistence.artikel_repository import ArtikelRepository
 
@@ -41,6 +43,13 @@ class BriefingRepository:
                 PRIMARY KEY (datum, position),
                 UNIQUE (datum, artikel_id)
             );
+            CREATE TABLE IF NOT EXISTS briefing_betroffenheit (
+                datum TEXT NOT NULL REFERENCES briefing(datum),
+                artikel_id TEXT NOT NULL REFERENCES artikel(id),
+                stufe TEXT NOT NULL,
+                text TEXT NOT NULL,
+                PRIMARY KEY (datum, artikel_id)
+            );
             CREATE INDEX IF NOT EXISTS idx_artikel_status ON artikel(status);
             """
         )
@@ -57,6 +66,7 @@ class BriefingRepository:
         self, datum: date, eintraege: list[BriefingEintrag],
         nicht_ausgewaehlt: tuple[Artikel, ...], leertext: str,
         warnungen: tuple[Artikel, ...] = (),
+        betroffenheit: Mapping[ArtikelId, Betroffenheit] | None = None,
     ) -> bool:
         """Store the briefing atomically; the first one stored for a date wins."""
         briefing = Briefing(
@@ -90,12 +100,42 @@ class BriefingRepository:
                 )
             for artikel in nicht_ausgewaehlt:
                 self._transition(artikel)
+            for artikel in [*(e.artikel for e in eintraege), *warnungen]:
+                ergebnis = (betroffenheit or {}).get(artikel.id)
+                if ergebnis is not None:
+                    self._connection.execute(
+                        "INSERT INTO briefing_betroffenheit VALUES (?, ?, ?, ?)",
+                        (datum.isoformat(), artikel.id.wert, ergebnis.stufe.value, ergebnis.text),
+                    )
         return True
 
-    def _transition(self, artikel: Artikel) -> None:
+    def gib_nicht_zugestellte_frei(self, heute: date) -> int:
+        """Make the articles of earlier, never delivered briefings candidates again.
+
+        A briefing with an uncertain delivery may have arrived and stays as it is.
+        """
+        tage = [date.fromisoformat(datum) for (datum,) in self._connection.execute(
+            "SELECT datum FROM briefing WHERE status = 'bereit' AND datum < ? ORDER BY datum",
+            (heute.isoformat(),),
+        )]
+        for tag in tage:
+            _, _, eintraege = self.lade(tag)
+            with self._connection:
+                self._connection.execute(
+                    "UPDATE briefing SET status = 'verfallen' WHERE datum = ?", (tag.isoformat(),),
+                )
+                for artikel in [*(e.artikel for e in eintraege), *self.warnungen(tag)]:
+                    self._transition(
+                        artikel.aus_nicht_zugestelltem_briefing_nehmen(), ArtikelStatus.IM_BRIEFING,
+                    )
+        return len(tage)
+
+    def _transition(
+        self, artikel: Artikel, vorher: ArtikelStatus = ArtikelStatus.BEWERTET,
+    ) -> None:
         cursor = self._connection.execute(
             "UPDATE artikel SET status = ? WHERE id = ? AND status = ?",
-            (artikel.status.value, artikel.id.wert, ArtikelStatus.BEWERTET.value),
+            (artikel.status.value, artikel.id.wert, vorher.value),
         )
         if cursor.rowcount != 1:
             raise RuntimeError("Article state changed during briefing preparation.")
@@ -128,6 +168,16 @@ class BriefingRepository:
         if None in artikel:
             raise RuntimeError("Briefing references a missing article.")
         return artikel
+
+    def betroffenheit(self, datum: date) -> dict[ArtikelId, Betroffenheit]:
+        """Return the scan results of that day's briefing; empty if no scan is configured."""
+        return {
+            ArtikelId(artikel_id): Betroffenheit(BetroffenheitStufe(stufe), text)
+            for artikel_id, stufe, text in self._connection.execute(
+                "SELECT artikel_id, stufe, text FROM briefing_betroffenheit WHERE datum = ?",
+                (datum.isoformat(),),
+            )
+        }
 
     def beanspruche(self, datum: date) -> bool:
         with self._connection:

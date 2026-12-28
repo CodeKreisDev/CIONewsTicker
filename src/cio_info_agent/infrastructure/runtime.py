@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import sqlite3
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
@@ -15,25 +16,31 @@ from apscheduler.schedulers.blocking import BlockingScheduler
 from telegram import Bot
 from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter
 
+from cio_info_agent.application.services.betroffenheit_service import BetroffenheitService
 from cio_info_agent.application.services.briefing_format import formatiere_briefing
 from cio_info_agent.application.services.briefing_service import BriefingService
 from cio_info_agent.application.services.ingestion_service import IngestionErgebnis, IngestionService
 from cio_info_agent.application.services.scoring_service import ScoringService
 from cio_info_agent.application.ports.llm_port import LLMPort
+from cio_info_agent.infrastructure.bestand.bsi_produktdetails import BsiProduktdetails
+from cio_info_agent.infrastructure.bestand.git_repository import GitRepositoryQuelle
 from cio_info_agent.infrastructure.config import AppConfig, optional_env
 from cio_info_agent.infrastructure.feeds.feedparser_adapter import FeedparserAdapter
 from cio_info_agent.infrastructure.feeds.quellen_konfiguration import QUELLEN_FEED_URLS
+from cio_info_agent.infrastructure.lebenszeichen import melde
 from cio_info_agent.infrastructure.llm.openai_llm_adapter import OpenAILLMAdapter
 from cio_info_agent.infrastructure.llm.anthropic_llm_adapter import AnthropicLLMAdapter
 from cio_info_agent.infrastructure.persistence.artikel_repository import ArtikelRepository
 from cio_info_agent.infrastructure.persistence.briefing_repository import BriefingRepository
 from cio_info_agent.infrastructure.persistence.connection import create_connection
+from cio_info_agent.infrastructure.persistence.sicherung import sichere_einmal_taeglich
 
 LOG = logging.getLogger(__name__)
 BERLIN = ZoneInfo("Europe/Berlin")
 ZUSTELLUNG_AB_STUNDE = 7
 # A late briefing is better than a failure notice shortly before it is ready.
 MAX_WARTEZEIT_SEKUNDEN = 30 * 60
+FEHLERNACHRICHT = "Das Briefing konnte heute nicht erstellt werden. Bitte prüfe den Systembetrieb."
 
 
 class _BotNichtBereitError(RuntimeError):
@@ -55,9 +62,13 @@ def _sicher_nicht_zugestellt(exc: Exception) -> bool:
 
 
 class Runtime:
-    def __init__(self, config: AppConfig, db_path: str | Path, model: str) -> None:
+    def __init__(
+        self, config: AppConfig, db_path: str | Path, model: str,
+        sicherungsordner: str | Path | None = None,
+    ) -> None:
         self.config = config
         self.db_path = db_path
+        self.sicherungsordner = sicherungsordner or Path(db_path).parent / "sicherungen"
         self.model = model
         self._vorbereitung_lock = Lock()
         self._zustellung_lock = Lock()
@@ -68,6 +79,18 @@ class Runtime:
         if self.config.llm_provider == "openai":
             return OpenAILLMAdapter(self.config.llm_api_key, modell=self.model)
         raise ValueError("Unsupported LLM provider.")
+
+    def _erstelle_scan(self, llm: LLMPort) -> BetroffenheitService | None:
+        if not self.config.scan_repo_url:
+            return None
+        return BetroffenheitService(
+            self._scan_quelle(), llm, BsiProduktdetails(),
+        )
+
+    def _scan_quelle(self) -> GitRepositoryQuelle:
+        return GitRepositoryQuelle(
+            self.config.scan_repo_url, Path(self.db_path).parent / "repo-scan",
+        )
 
     def feeds_abrufen(self) -> None:
         """Store new feed entries without any LLM call.
@@ -119,6 +142,8 @@ class Runtime:
             briefings = BriefingRepository(connection)
             if briefings.existiert_fuer_datum(datum):
                 return
+            if briefings.gib_nicht_zugestellte_frei(datum):
+                LOG.warning("An earlier briefing was never delivered; its articles are candidates again")
             ausgefallen = self._ingestiere(artikel).fehlgeschlagene_quellen
             if datum.weekday() >= 5:
                 return
@@ -152,7 +177,7 @@ class Runtime:
                     "1 Artikel konnte" if nicht_bewertet == 1 else f"{nicht_bewertet} Artikel konnten"
                 )
                 hinweise.append(f"Hinweis: {artikel_text} nicht bewertet werden.")
-            if not BriefingService(briefings, llm).erstelle(
+            if not BriefingService(briefings, llm, self._erstelle_scan(llm)).erstelle(
                 datum, alle_ausgefallen, " ".join(hinweise), letzter_versuch,
                 nachrichten_unvollstaendig=nicht_bewertet > 0,
             ):
@@ -184,6 +209,11 @@ class Runtime:
         try:
             repo = BriefingRepository(connection)
             if not repo.existiert_fuer_datum(datum):
+                # A notebook may have no network right after waking up. A briefing
+                # prepared now would only report outages, and could not be sent either.
+                if not self._telegram_erreichbar():
+                    LOG.warning("Telegram is unreachable; the preparation waits for the next run")
+                    return
                 self._hole_vorbereitung_nach(repo, jetzt)
             briefing = repo.lade(datum)
             if briefing is None:
@@ -192,7 +222,9 @@ class Runtime:
             if status != "bereit":
                 LOG.debug("Briefing for %s has delivery state %s", datum, status)
                 return
-            nachricht = formatiere_briefing(datum, leertext, eintraege, repo.warnungen(datum))
+            nachricht = formatiere_briefing(
+                datum, leertext, eintraege, repo.warnungen(datum), repo.betroffenheit(datum),
+            )
             if not repo.beanspruche(datum):
                 return
             try:
@@ -235,13 +267,49 @@ class Runtime:
                 LOG.error("Preparation is still running; delivery no longer waits for it")
             if not repo.existiert_fuer_datum(datum):
                 LOG.error("No prepared briefing for %s", datum)
-                repo.erstelle(
-                    datum, [], (),
-                    "Das Briefing konnte heute nicht erstellt werden. Bitte prüfe den Systembetrieb.",
-                )
+                repo.erstelle(datum, [], (), FEHLERNACHRICHT)
         finally:
             if hat_lock:
                 self._vorbereitung_lock.release()
+
+    def _telegram_erreichbar(self) -> bool:
+        async def verbinde() -> None:
+            async with Bot(self.config.telegram_bot_token):
+                pass
+
+        try:
+            asyncio.run(verbinde())
+        except Exception as exc:
+            LOG.warning("Telegram check failed: %s", type(exc).__name__)
+            return False
+        return True
+
+    def pflegen(self, jetzt: datetime | None = None) -> None:
+        """Report the state of today's briefing to the monitor and back up the database.
+
+        Both depend only on the stored state, so a missed run is made up for by the
+        next one. The short interval has a second purpose: it limits how long the
+        scheduler oversleeps after standby, because Windows stops its timers then.
+        """
+        jetzt = (jetzt or datetime.now(BERLIN)).astimezone(BERLIN)
+        try:
+            if sichere_einmal_taeglich(self.db_path, self.sicherungsordner, jetzt.date()):
+                LOG.info("Database backup created")
+        except (OSError, sqlite3.Error):
+            LOG.exception("Database backup failed")
+        self._melde_briefing(jetzt)
+
+    def _melde_briefing(self, jetzt: datetime) -> None:
+        if jetzt.weekday() >= 5 or not self.config.alarm_url_briefing:
+            return
+        connection = create_connection(self.db_path)
+        try:
+            briefing = BriefingRepository(connection).lade(jetzt.date())
+        finally:
+            connection.close()
+        # Without a report the monitor raises the alarm by itself.
+        if briefing is not None and briefing[0] == "versendet":
+            melde(self.config.alarm_url_briefing, erfolgreich=briefing[1] != FEHLERNACHRICHT)
 
     async def _sende(self, nachricht: str) -> None:
         initialisiert = False
@@ -260,6 +328,8 @@ class Runtime:
             raise
 
     def scheduler_starten(self) -> None:
+        # A scan that was killed may have left its copy of the source code behind.
+        self._scan_quelle().loesche_kopie()
         scheduler = BlockingScheduler(timezone=BERLIN)
         # Jobs that are due while the host sleeps or is busy still run later.
         cron = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 3 * 3600}
@@ -277,6 +347,7 @@ class Runtime:
             self.zustellen, "cron", day_of_week="mon-fri", hour=f"{ZUSTELLUNG_AB_STUNDE}-23",
             minute="*/5", id="zustellung", **cron,
         )
+        scheduler.add_job(self.pflegen, "cron", minute="*/5", id="pflege", **cron)
         jetzt = datetime.now(BERLIN)
         if jetzt.weekday() < 5 and jetzt.hour >= ZUSTELLUNG_AB_STUNDE:
             scheduler.add_job(
@@ -301,4 +372,5 @@ def runtime_aus_umgebung() -> Runtime:
         config,
         optional_env("CIO_DB_PATH") or Path("data") / "cionews.db",
         model,
+        optional_env("CIO_BACKUP_DIR") or None,
     )

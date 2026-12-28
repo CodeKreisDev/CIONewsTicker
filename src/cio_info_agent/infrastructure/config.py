@@ -32,6 +32,13 @@ def optional_env(name: str) -> str:
     return os.environ.get(name, "").strip()
 
 
+def _optional_https_url(name: str) -> str:
+    url = optional_env(name).rstrip("/")
+    if url and not url.startswith("https://"):
+        raise ValueError(f"{name} must start with https://.")
+    return url
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Immutable application configuration loaded from environment variables.
@@ -44,6 +51,11 @@ class AppConfig:
     telegram_chat_id: str = field(repr=False)
     llm_api_key: str = field(repr=False)
     llm_provider: str = "openai"
+    # Addresses of the external monitor; anyone who knows them can fake a sign of life.
+    alarm_url_briefing: str = field(default="", repr=False)
+    alarm_url_bot: str = field(default="", repr=False)
+    # Repository whose components are compared with the news; empty turns the scan off.
+    scan_repo_url: str = field(default="", repr=False)
 
     @classmethod
     def from_env(cls) -> "AppConfig":
@@ -66,4 +78,7 @@ class AppConfig:
             telegram_chat_id=chat_id,
             llm_api_key=_require_env("ANTHROPIC_API_KEY" if provider == "anthropic" else "LLM_API_KEY"),
             llm_provider=provider,
+            alarm_url_briefing=_optional_https_url("HEALTHCHECK_BRIEFING_URL"),
+            alarm_url_bot=_optional_https_url("HEALTHCHECK_BOT_URL"),
+            scan_repo_url=_optional_https_url("SCAN_REPO_URL"),
         )
