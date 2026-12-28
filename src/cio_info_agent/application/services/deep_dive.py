@@ -37,6 +37,25 @@ _NUMMER_PATTERN = re.compile(r"^(?:nr\.?\s*|#)?\s*(\d+)\.?$", re.IGNORECASE)
 
 _NUR_BRIEFING_ARTIKEL = "Deep Dives sind nur zu Artikeln aus dem heutigen Briefing möglich."
 
+_CODE = re.compile(
+    r"^[ \t]*```[^`\n]*\n(.*?)\n?(?:^[ \t]*```[ \t]*$|\Z)|```([^`\n]+)```|`([^`\n]+)`",
+    re.MULTILINE | re.DOTALL,
+)
+_MARKDOWN_ZEILEN = (
+    # Horizontal rules and table separators disappear together with their line.
+    (re.compile(r"^[ \t]*([-*_])(?:[ \t]*\1){2,}[ \t]*(?:\n|\Z)", re.MULTILINE), ""),
+    (re.compile(r"^[ \t]*\|(?:[ \t]*:?-{2,}:?[ \t]*\|)+[ \t]*(?:\n|\Z)", re.MULTILINE), ""),
+    (re.compile(r"^[ \t]{0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$", re.MULTILINE), r"\1"),
+    # "> 90 %" and ">= 2.3" are comparisons, not quotes.
+    (re.compile(r"^[ \t]*>(?![ \t]*[=\d])[ \t]?", re.MULTILINE), ""),
+    (re.compile(r"^([ \t]*)[-*+][ \t]+", re.MULTILINE), r"\1• "),
+)
+_MARKDOWN_INLINE = (
+    (re.compile(r"(?<![\w*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\*)(?:(?<=:\*\*)|(?!\w))"), r"\1"),
+    (re.compile(r"(?<![\w*])\*(?=[\w„\"(\x00])([^*\n]+?)(?<=\S)\*(?![\w*]|\.\w)"), r"\1"),
+    (re.compile(r"\[([^\]\n]+)\]\((https?://[^\s)]+)(?:[ \t]+\"[^\"\n]*\")?\)"), r"\1 (\2)"),
+)
+
 _QUELLEN_FEHLERTEXTE: dict[type[ArtikelQuelleError], str] = {
     QuelleNichtGefundenError: (
         "Der Artikel ist unter seinem Link nicht mehr verfügbar. "
@@ -83,6 +102,24 @@ def _datum_text(datum: date) -> str:
 
 def _normalisiere_titel(titel: str) -> str:
     return " ".join(titel.split()).casefold()
+
+
+def _als_klartext(text: str) -> str:
+    """Remove common Markdown: the answer is sent to Telegram as plain text.
+
+    Code is set aside first, because commands and paths must not change.
+    """
+    code: list[str] = []
+
+    def merke(treffer: re.Match[str]) -> str:
+        code.append(next(teil for teil in treffer.groups() if teil is not None))
+        return f"\x00{len(code) - 1}\x00"
+
+    text = _CODE.sub(merke, text.replace("\x00", ""))
+    for muster, ersatz in (*_MARKDOWN_ZEILEN, *_MARKDOWN_INLINE):
+        text = muster.sub(ersatz, text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return re.sub(r"\x00(\d+)\x00", lambda treffer: code[int(treffer[1])], text).strip()
 
 
 class DeepDiveService:
@@ -141,13 +178,14 @@ class DeepDiveService:
                 "Bitte versuche den Deep Dive später erneut."
             )
 
-        if not vertiefung or not vertiefung.strip():
+        vertiefung = _als_klartext(vertiefung or "")
+        if not vertiefung:
             return (
                 "Der Sprachdienst hat keine verwertbare Antwort geliefert. "
                 "Bitte versuche den Deep Dive später erneut."
             )
 
-        return f"Deep Dive: {artikel.titel}\n{artikel.link}\n\n{vertiefung.strip()}"
+        return f"Deep Dive: {artikel.titel}\n{artikel.link}\n\n{vertiefung}"
 
     def _loese_auf(self, referenz: str, artikel_liste: list[Artikel], datum: date) -> _Aufloesung:
         for artikel in artikel_liste:

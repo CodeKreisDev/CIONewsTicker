@@ -17,8 +17,8 @@ Feed-Daten sowie simuliertem Telegram und LLM.
 Das zweite Review ergab 6 weitere Befunde (ohne Doppelnennungen: ein schwerer, zwei
 mittlere, drei kleine), ebenfalls behoben.
 
-**Noch nicht geprüft:** echter Versand über Telegram und echte LLM-Antworten, weil keine
-Zugangsdaten vorlagen.
+**Nachtrag:** Der erste echte Lauf mit Telegram und LLM am 2026-12-28 war erfolgreich. Danach
+wurden gekennzeichnete Werbung, die BSI-Altersgrenze und die Deep-Dive-Formatierung angepasst.
 
 ## Entscheidungen
 
@@ -29,7 +29,7 @@ getroffen; vom Product Owner änderbar.
 - [x] [Review][Decision] Deep Dive zu BSI und Golem: ehrliche Meldung mit Link.
 - [x] [Review][Decision] Feeds zusätzlich alle zwei Stunden ohne LLM-Aufruf einlesen.
 - [x] [Review][Decision] Ungewisser Versand wird nicht automatisch wiederholt; Anleitung im README.
-- [x] [Review][Decision] Neue Einträge, die älter als drei Tage sind, werden übersprungen.
+- [x] [Review][Decision] Neue Einträge, die älter als drei Tage sind, werden übersprungen (nach dem ersten echten Lauf vom Product Owner angepasst: BSI sieben Tage).
 - [x] [Review][Decision] Das Briefing nennt die Zahl nicht aufgenommener relevanter Artikel.
 - [x] [Review][Decision] Heise und Golem bleiben als Quellen 6 und 7 (vom Product Owner am 2026-12-28 bestätigt).
 

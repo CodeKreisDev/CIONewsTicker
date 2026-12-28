@@ -198,3 +198,35 @@ def test_all_articles_of_one_run_share_the_ingestion_time() -> None:
     result = IngestionService(feed, FakeArtikelRepository(), ALLE_QUELLEN_URLS).ingestiere_alle_quellen()
     assert len(result.neue_artikel) == 21
     assert len({a.eingegangen_am for a in result.neue_artikel}) == 1
+
+
+def _ingestiere(quelle: Quelle, entries: list[FeedEintrag]) -> list[str]:
+    feed = FakeFeedPort(eintraege_je_url={ALLE_QUELLEN_URLS[quelle]: entries})
+    result = IngestionService(feed, FakeArtikelRepository(), ALLE_QUELLEN_URLS).ingestiere_alle_quellen()
+    return [a.titel for a in result.neue_artikel]
+
+
+def test_bsi_warnings_are_kept_for_seven_days() -> None:
+    now = datetime.now(timezone.utc)
+    entries = [
+        FeedEintrag("https://example.com/1", "Four days", now - timedelta(days=4)),
+        FeedEintrag("https://example.com/2", "Almost seven days", now - timedelta(days=7, minutes=-1)),
+        FeedEintrag("https://example.com/3", "Over seven days", now - timedelta(days=7, minutes=1)),
+    ]
+    assert _ingestiere(Quelle.BSI, entries) == ["Four days", "Almost seven days"]
+    assert _ingestiere(Quelle.HEISE, entries) == []
+
+
+def test_labelled_advertising_is_not_stored() -> None:
+    titles = [
+        "heise-Angebot: iX-Workshop: Active Directory Hardening",
+        "Anzeige: Mit Keycloak Anmeldungen zentral verwalten",
+        "  ANZEIGE : Weiterbildung",
+        # News that only contain similar words must be kept.
+        "Missing Link: Smart Meter eingebaut, Daten gesperrt – Transparenz Fehlanzeige",
+        "Anzeige gegen Cloud-Anbieter erstattet",
+        "Bundeskartellamt prüft heise-Angebot: Entscheidung vertagt",
+        "Cost-Cutting Becomes the Next Strategy for Office-Stung New York Sponsors",
+    ]
+    entries = [FeedEintrag(f"https://example.com/{i}", t, None) for i, t in enumerate(titles)]
+    assert _ingestiere(Quelle.HEISE, entries) == titles[3:]

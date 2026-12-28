@@ -253,3 +253,65 @@ def test_unerwartete_fehler_werden_nicht_verschluckt() -> None:
 
     with pytest.raises(ValueError):
         service.beantworte("1", _DATUM)
+
+
+def _antworttext(llm_antwort: str) -> str:
+    service, *_ = _service(llm=FakeLLM(llm_antwort))
+    return service.beantworte("1", _DATUM).split("\n\n", 1)[1]
+
+
+def test_markdown_der_llm_antwort_wird_zu_klartext() -> None:
+    antwort = _antworttext(
+        "# Zusammenfassung\n\n## Fakten ##\nDienst **anacron** ist *kritisch* betroffen.\n\n---\n\n\n"
+        "- **Betroffen:** `anacron 2.3`\n  * Kali Linux\n1. Patch einspielen\n"
+        "> Zitat\n[Hinweis](https://example.com/x)\n```bash\napt upgrade\n```"
+    )
+    assert antwort == (
+        "Zusammenfassung\n\nFakten\nDienst anacron ist kritisch betroffen.\n\n"
+        "• Betroffen: anacron 2.3\n  • Kali Linux\n1. Patch einspielen\n"
+        "Zitat\nHinweis (https://example.com/x)\napt upgrade"
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "C# und F# sind betroffen",
+        "#1 der Liste",
+        "5 * 3 * 2 = 30",
+        "snake_case_name und __init__.py",
+        "Preis: 5 - 10 Euro",
+        "2**10 und 2**12",
+        "Dateien *.exe und *.dll",
+        "• Punkt",
+        "CVE-2026-1234 [Update] (hoch)",
+        "Betroffen:\n> 90 % der Server",
+        ">= 2.3 ist sicher",
+    ],
+)
+def test_klartext_bleibt_unveraendert(text: str) -> None:
+    assert _antworttext(text) == text
+
+
+def test_antwort_nur_aus_markdown_zeichen_gilt_als_leer() -> None:
+    service, *_ = _service(llm=FakeLLM("---\n```\n```\n***"))
+    assert "keine verwertbare Antwort" in service.beantworte("1", _DATUM)
+
+
+@pytest.mark.parametrize(
+    ("markdown", "erwartet"),
+    [
+        ("Ausführen:\n```sudo apt upgrade```\nDanach neu starten.", "Ausführen:\nsudo apt upgrade\nDanach neu starten."),
+        ("```\n* * * * * root /usr/bin/x.sh\n```", "* * * * * root /usr/bin/x.sh"),
+        ("```bash\n# Dienst stoppen\nsystemctl stop anacron\n```", "# Dienst stoppen\nsystemctl stop anacron"),
+        ("```yaml\nhosts:\n- web1\n```\n- Punkt", "hosts:\n- web1\n• Punkt"),
+        ("Pfade `/var/**` und `/etc/**` sperren", "Pfade /var/** und /etc/** sperren"),
+        ("Dienst **`anacron`** und *`cron`* prüfen", "Dienst anacron und cron prüfen"),
+        ("Das ist *kritisch*.", "Das ist kritisch."),
+        ("**Betroffen:**Version 2.3", "Betroffen:Version 2.3"),
+        ("| A | B |\n|---|:--|\n| 1 | 2 |", "| A | B |\n| 1 | 2 |"),
+        ('[Hinweis](https://example.com "Titel")', "Hinweis (https://example.com)"),
+    ],
+)
+def test_klartext_erhaelt_code_und_inhalt(markdown: str, erwartet: str) -> None:
+    assert _antworttext(markdown) == erwartet
