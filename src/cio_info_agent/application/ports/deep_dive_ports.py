@@ -53,6 +53,10 @@ class VersendeteArtikelRepositoryPort(Protocol):
         """Return only the sent Artikel of that day's briefing, in briefing order."""
         ...
 
+    def warnungen_fuer_datum(self, datum: date) -> list[Artikel]:
+        """Return the critical BSI warnings sent with that day's briefing."""
+        ...
+
 
 class ArtikelQuellePort(Protocol):
     """Loads the readable text of a public article."""

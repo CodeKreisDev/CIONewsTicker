@@ -34,6 +34,13 @@ class BriefingRepository:
                 PRIMARY KEY (datum, position),
                 UNIQUE (datum, artikel_id)
             );
+            CREATE TABLE IF NOT EXISTS briefing_warnung (
+                datum TEXT NOT NULL REFERENCES briefing(datum),
+                position INTEGER NOT NULL,
+                artikel_id TEXT NOT NULL REFERENCES artikel(id),
+                PRIMARY KEY (datum, position),
+                UNIQUE (datum, artikel_id)
+            );
             CREATE INDEX IF NOT EXISTS idx_artikel_status ON artikel(status);
             """
         )
@@ -49,6 +56,7 @@ class BriefingRepository:
     def erstelle(
         self, datum: date, eintraege: list[BriefingEintrag],
         nicht_ausgewaehlt: tuple[Artikel, ...], leertext: str,
+        warnungen: tuple[Artikel, ...] = (),
     ) -> bool:
         """Store the briefing atomically; the first one stored for a date wins."""
         briefing = Briefing(
@@ -58,6 +66,7 @@ class BriefingRepository:
                 for e in eintraege
             ),
             leertext,
+            tuple(a.id for a in warnungen),
         )
         with self._connection:
             cursor = self._connection.execute(
@@ -72,6 +81,12 @@ class BriefingRepository:
                     "INSERT INTO briefing_eintrag VALUES (?, ?, ?, ?, ?)",
                     (datum.isoformat(), position, eintrag.artikel.id.wert,
                      eintrag.kategorie, eintrag.zusammenfassung),
+                )
+            for position, warnung in enumerate(warnungen, 1):
+                self._transition(warnung)
+                self._connection.execute(
+                    "INSERT INTO briefing_warnung VALUES (?, ?, ?)",
+                    (datum.isoformat(), position, warnung.id.wert),
                 )
             for artikel in nicht_ausgewaehlt:
                 self._transition(artikel)
@@ -102,6 +117,17 @@ class BriefingRepository:
                 raise RuntimeError("Briefing references a missing article.")
             result.append(BriefingEintrag(artikel, kategorie, zusammenfassung))
         return row[0], row[1], result
+
+    def warnungen(self, datum: date) -> list[Artikel]:
+        """Return the critical warnings of that day's briefing in their order."""
+        zeilen = self._connection.execute(
+            "SELECT artikel_id FROM briefing_warnung WHERE datum = ? ORDER BY position",
+            (datum.isoformat(),),
+        ).fetchall()
+        artikel = [self._artikel.lies(ArtikelId(artikel_id)) for (artikel_id,) in zeilen]
+        if None in artikel:
+            raise RuntimeError("Briefing references a missing article.")
+        return artikel
 
     def beanspruche(self, datum: date) -> bool:
         with self._connection:
@@ -134,8 +160,18 @@ class BriefingRepository:
                 raise RuntimeError("Briefing is not being delivered.")
 
     def artikel_fuer_datum(self, datum: date) -> list[Artikel]:
-        # An uncertain delivery may have arrived, so its articles count as sent.
         briefing = self.lade(datum)
-        if briefing is None or briefing[0] not in ("versendet", "versand_laeuft"):
+        if briefing is None or not _gilt_als_versendet(briefing[0]):
             return []
         return [eintrag.artikel for eintrag in briefing[2]]
+
+    def warnungen_fuer_datum(self, datum: date) -> list[Artikel]:
+        briefing = self.lade(datum)
+        if briefing is None or not _gilt_als_versendet(briefing[0]):
+            return []
+        return self.warnungen(datum)
+
+
+def _gilt_als_versendet(status: str) -> bool:
+    # An uncertain delivery may have arrived, so its articles count as sent.
+    return status in ("versendet", "versand_laeuft")

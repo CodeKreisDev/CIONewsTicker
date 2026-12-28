@@ -37,11 +37,14 @@ class Briefing:
     datum: date
     positionen: tuple[BriefingPosition, ...]
     leertext: str
+    # Critical security warnings, listed in addition to the articles.
+    warnungen: tuple[ArtikelId, ...] = ()
 
     def __post_init__(self) -> None:
         if len(self.positionen) > MAX_ARTIKEL:
             raise ValueError(f"A briefing must contain at most {MAX_ARTIKEL} articles.")
-        if len({position.artikel_id for position in self.positionen}) != len(self.positionen):
+        ids = [position.artikel_id for position in self.positionen] + list(self.warnungen)
+        if len(set(ids)) != len(ids):
             raise ValueError("A briefing cannot contain duplicate article IDs.")
         if not self.positionen and not self.leertext.strip():
             raise ValueError("An empty briefing must contain an explicit message.")

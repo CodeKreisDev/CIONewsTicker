@@ -15,9 +15,10 @@ from cio_info_agent.domain.artikel.relevanz_score import RelevanzScore
 NOW = datetime(2026, 10, 24, 4, tzinfo=timezone.utc)
 
 
-def artikel(nummer: int, score: int, minuten: int = 0, alter_stunden: int = 0) -> Artikel:
+def artikel(nummer: int, score: int, minuten: int = 0, alter_stunden: int = 0,
+            quelle: Quelle = Quelle.CIO_COM) -> Artikel:
     return Artikel.eingegangen(
-        quelle=Quelle.CIO_COM,
+        quelle=quelle,
         link=f"https://example.com/{nummer}",
         titel=str(nummer),
         veroeffentlicht_am=NOW - timedelta(hours=alter_stunden),
@@ -59,3 +60,11 @@ def test_transition_rejects_non_relevant_or_already_selected(methode: str) -> No
         getattr(artikel(1, 6), methode)()
     with pytest.raises(UngueltigerZustandsuebergangError):
         getattr(artikel(2, 8).ins_briefing_aufnehmen(), methode)()
+
+
+def test_bsi_advisories_rank_behind_all_other_news() -> None:
+    kandidaten = [
+        artikel(1, 8, minuten=5, quelle=Quelle.BSI), artikel(2, 9, quelle=Quelle.BSI),
+        artikel(3, 7), artikel(4, 8, quelle=Quelle.HEISE),
+    ]
+    assert [a.titel for a in rangiere_kandidaten(kandidaten)] == ["4", "3", "2", "1"]

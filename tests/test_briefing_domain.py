@@ -37,3 +37,13 @@ def test_briefing_summary_is_limited_to_300_characters() -> None:
     assert BriefingPosition(ArtikelId("1"), Kategorie.REAL_ESTATE_ESG, "x" * 300)
     with pytest.raises(ValueError, match="300"):
         BriefingPosition(ArtikelId("1"), Kategorie.REAL_ESTATE_ESG, "x" * 301)
+
+
+def test_briefing_rejects_a_warning_that_is_listed_twice() -> None:
+    warnung = ArtikelId("warnung")
+    position = BriefingPosition(warnung, Kategorie.ENTERPRISE_IT_CYBER, "Text")
+    assert Briefing(date(2026, 10, 26), (), "Leer", (warnung,)).warnungen == (warnung,)
+    with pytest.raises(ValueError, match="duplicate"):
+        Briefing(date(2026, 10, 26), (), "Leer", (warnung, warnung))
+    with pytest.raises(ValueError, match="duplicate"):
+        Briefing(date(2026, 10, 26), (position,), "", (warnung,))

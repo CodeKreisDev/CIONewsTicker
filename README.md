@@ -75,13 +75,22 @@ Deep Dive on them returns an explanation and the link.
 
 SQLite is used in WAL mode. Back up the database and monitor process logs.
 Feed failures and incomplete scoring are logged and noted in the briefing. If all feeds fail, the
-daily message explicitly says so. If synthesis fails, the scheduler sends a
-technical failure notice rather than reporting a successful empty result.
+daily message explicitly says so. If synthesis fails and there is no critical
+BSI warning, the scheduler sends a technical failure notice rather than
+reporting a successful empty result.
 A delivered link is never sent again. New feed entries published more than
 three days ago (BSI: seven days) are skipped; entries without a date are kept.
 Entries that the source labels as advertising (`heise-Angebot:`, `Anzeige:`)
 are skipped as well. An article whose
 summary fails is replaced by the next one and named with its link.
+
+BSI advisories rated `[kritisch]` are listed with title and link in their own
+block above the news, in addition to the up to five articles. They need no LLM
+call and are therefore delivered even if the LLM is down. Warnings that do not
+fit into the message are counted and come first in the next briefings.
+Advisories rated `[mittel]` or `[niedrig]` are discarded without an LLM call. All
+others only fill article slots that other relevant news leave free, because the
+BSI can publish hundreds of them on one day.
 
 A stopped host, a Telegram outage lasting all day or missing credentials can
 still prevent delivery.

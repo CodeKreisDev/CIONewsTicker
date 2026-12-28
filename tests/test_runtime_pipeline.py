@@ -564,3 +564,114 @@ def test_article_that_stays_in_the_feed_is_delivered_only_once(umgebung, simulie
         simuliere_tag(tag)
     assert len(umgebung.gesendet) == 5
     assert ["Dauergast" in nachricht for nachricht in umgebung.gesendet] == [True] + [False] * 4
+
+
+# --- Critical BSI warnings ---
+
+
+@pytest.fixture
+def bsi_warnung(umgebung, monkeypatch) -> str:
+    titel = "[NEU] [kritisch] PHP: Lücke"
+    lies = umgebung.feeds.lies_eintraege
+
+    def lies_eintraege(feed_url: str) -> list[FeedEintrag]:
+        eintraege = lies(feed_url)
+        if feed_url == module.QUELLEN_FEED_URLS[Quelle.BSI]:
+            return [FeedEintrag("https://bsi.example/1", titel, None)]
+        return eintraege
+
+    monkeypatch.setattr(umgebung.feeds, "lies_eintraege", lies_eintraege)
+    return titel
+
+
+def test_critical_warning_is_delivered_despite_a_lasting_llm_outage(umgebung, bsi_warnung) -> None:
+    umgebung.feed_mit(*"ABCDEFG")
+    umgebung.llm.ausfall_bei_aufruf = range(1, 1000)
+    umgebung.runtime.vorbereiten(um(4))
+    assert umgebung.briefing() is None
+    umgebung.runtime.zustellen(um(7))
+    umgebung.runtime.zustellen(um(7, 5))
+    assert len(umgebung.gesendet) == 1
+    assert "PHP: Lücke](https://bsi.example/1)" in umgebung.gesendet[0]
+    assert "Die Nachrichten konnten heute nicht vollständig ausgewertet werden\\." in umgebung.gesendet[0]
+    assert "7 Artikel konnten nicht bewertet werden" in umgebung.gesendet[0]
+    assert "relevant" not in umgebung.gesendet[0]
+
+
+def test_critical_warning_is_delivered_if_no_summary_is_possible(umgebung, bsi_warnung) -> None:
+    umgebung.feed_mit("A")
+    umgebung.llm.zusammenfassung_fehler = LLMNichtErreichbarError("down")
+    umgebung.runtime.vorbereiten(um(4))
+    assert umgebung.briefing() is None
+    umgebung.runtime.zustellen(um(7))
+    assert len(umgebung.gesendet) == 1
+    assert "PHP: Lücke" in umgebung.gesendet[0]
+    assert "fehlt eine Zusammenfassung" in umgebung.gesendet[0]
+
+
+def test_critical_warning_and_news_are_delivered_once(umgebung, bsi_warnung) -> None:
+    umgebung.feed_mit("A")
+    for tag in (MONTAG, MONTAG + timedelta(days=1)):
+        umgebung.runtime.vorbereiten(um(4, tag=tag))
+        umgebung.runtime.zustellen(um(7, tag=tag))
+    assert ["PHP" in n for n in umgebung.gesendet] == [True, False]
+    assert "[A](https://example.com/A)" in umgebung.gesendet[0]
+
+
+@pytest.mark.parametrize(("fehler", "anzahl"), [
+    (LLMNichtErreichbarError("x"), 1), (LLMNichtErreichbarError("x"), 4),
+    (LLMAntwortUngueltigError("x"), 7),
+])
+def test_unscored_news_are_never_called_irrelevant(umgebung, bsi_warnung, fehler, anzahl) -> None:
+    titel = "ABCDEFG"[:anzahl]
+    umgebung.feed_mit(*titel)
+    umgebung.runtime.feeds_abrufen()
+    umgebung.feeds.ausgefallen = True
+    umgebung.runtime.feeds_abrufen()
+    umgebung.llm.scores = {t: fehler for t in titel}
+    umgebung.runtime.zustellen(um(7))
+    assert len(umgebung.gesendet) == 1
+    assert "PHP: Lücke" in umgebung.gesendet[0]
+    assert "Die Nachrichten konnten heute nicht vollständig ausgewertet werden\\." in umgebung.gesendet[0]
+    assert "relevant" not in umgebung.gesendet[0]
+
+
+def test_partly_scored_news_are_described_as_such(umgebung, bsi_warnung) -> None:
+    umgebung.feed_mit(*"ABCD")
+    umgebung.llm.scores = {"A": 2} | {t: LLMAntwortUngueltigError("x") for t in "BCD"}
+    umgebung.runtime.vorbereiten(um(4))
+    umgebung.runtime.zustellen(um(7))
+    assert "Die Nachrichten konnten heute nicht vollständig ausgewertet werden\\." in umgebung.gesendet[0]
+    assert "3 Artikel konnten nicht bewertet werden" in umgebung.gesendet[0]
+    assert "relevant" not in umgebung.gesendet[0]
+
+
+def test_warnings_alone_do_not_end_the_retries_for_the_news(umgebung, bsi_warnung) -> None:
+    umgebung.feed_mit(*"ABC")
+    umgebung.llm.ausfall_bei_aufruf = range(1, 4)
+    with pytest.raises(RuntimeError, match="Scoring"):
+        umgebung.runtime.vorbereiten(um(4))
+    assert umgebung.briefing() is None
+    umgebung.runtime.vorbereiten(um(6, 45))
+    umgebung.runtime.zustellen(um(7))
+    assert len(umgebung.gesendet) == 1
+    assert "PHP: Lücke" in umgebung.gesendet[0]
+    assert umgebung.gesendet[0].count("Kurzfassung") == 3
+
+
+def test_minor_bsi_advisories_do_not_hide_that_no_news_could_be_scored(umgebung, monkeypatch) -> None:
+    monkeypatch.setattr(umgebung.feeds, "lies_eintraege", lambda feed_url: {
+        module.QUELLEN_FEED_URLS[Quelle.BSI]: [
+            FeedEintrag("https://bsi.example/1", "[NEU] [mittel] Editor: Lücke", None),
+        ],
+        module.QUELLEN_FEED_URLS[Quelle.CIO_COM]: [FeedEintrag("https://example.com/A", "A", None)],
+    }.get(feed_url, []))
+    umgebung.llm.ausfall_bei_aufruf = range(1, 2)
+    with pytest.raises(RuntimeError, match="Scoring"):
+        umgebung.runtime.vorbereiten(um(4))
+    assert umgebung.briefing() is None
+    umgebung.runtime.vorbereiten(um(6, 45))
+    umgebung.runtime.zustellen(um(7))
+    assert len(umgebung.gesendet) == 1
+    assert "Kurzfassung A" in umgebung.gesendet[0]
+    assert "Editor" not in umgebung.gesendet[0]

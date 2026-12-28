@@ -36,6 +36,7 @@ class ScoringErgebnis:
     """Outcome of one scoring-and-filtering run."""
 
     bewertete_artikel: list[Artikel] = field(default_factory=list)
+    # Discarded after an evaluation by the LLM, not because of a BSI severity.
     verworfene_artikel: list[Artikel] = field(default_factory=list)
     fehlgeschlagene_artikel: list[Artikel] = field(default_factory=list)
     # The run ended in a lasting outage, so its results are incomplete.
@@ -56,13 +57,25 @@ class ScoringService:
         response) leaves that single Artikel in EINGEGANGEN — it is retried
         on a future run — and does not prevent the remaining Artikel from
         being scored (FR3, FR4). Only a lasting outage ends the run early; the
-        remaining Artikel are then reported as failed, too.
+        remaining Artikel are then reported as failed, too. Critical BSI
+        warnings are always relevant and minor ones never; neither needs the LLM.
         """
         bewertete_artikel: list[Artikel] = []
         verworfene_artikel: list[Artikel] = []
         fehlgeschlagene_artikel: list[Artikel] = []
 
-        eingegangene_artikel = self._repository.lies_alle_mit_status(ArtikelStatus.EINGEGANGEN)
+        eingegangene_artikel: list[Artikel] = []
+        for artikel in self._repository.lies_alle_mit_status(ArtikelStatus.EINGEGANGEN):
+            if artikel.ist_kritische_warnung():
+                warnung = artikel.bewerte(RelevanzScore.hoechster())
+                self._repository.aktualisiere(warnung)
+                bewertete_artikel.append(warnung)
+            elif artikel.ist_geringfuegige_warnung():
+                self._repository.aktualisiere(
+                    artikel.bewerte(RelevanzScore.niedrigster()).verwerfen()
+                )
+            else:
+                eingegangene_artikel.append(artikel)
 
         fehlerarten: set[tuple[str, str]] = set()
         ausfaelle_in_folge = 0

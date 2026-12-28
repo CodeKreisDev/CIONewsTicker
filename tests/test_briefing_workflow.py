@@ -12,7 +12,7 @@ from telegram.error import TimedOut
 from cio_info_agent.application.ports.llm_port import (
     LLMAntwortUngueltigError, LLMNichtErreichbarError,
 )
-from cio_info_agent.application.services.briefing_format import formatiere_briefing
+from cio_info_agent.application.services.briefing_format import formatiere_briefing, sichtbare_laenge
 from cio_info_agent.application.services.briefing_service import BriefingEintrag, BriefingService
 from cio_info_agent.application.services.ingestion_service import IngestionErgebnis
 from cio_info_agent.domain.artikel.artikel import Artikel
@@ -401,3 +401,154 @@ def test_partial_feed_and_scoring_failures_are_visible_in_delivered_briefing(
     assert "1 Quelle war nicht erreichbar" in sent[0]
     assert "1 Artikel konnte nicht bewertet" in sent[0]
     assert "Zusammenfassung 1" in sent[0]
+
+
+def _warnung(repo: ArtikelRepository, i: int, titel: str = "") -> Artikel:
+    artikel = Artikel.eingegangen(
+        Quelle.BSI, f"https://bsi.example/{i}", titel or f"[NEU] [kritisch] Warnung {i}",
+        NOW + timedelta(minutes=i), NOW,
+    ).bewerte(RelevanzScore(10))
+    repo.speichere(artikel)
+    return artikel
+
+
+def test_critical_warnings_do_not_take_slots_from_the_news(repos) -> None:
+    artikel_repo, repo = repos
+    for i in range(6):
+        insert(artikel_repo, i)
+        _warnung(artikel_repo, i)
+    llm = TeilweiseLLM({})
+    assert BriefingService(repo, llm).erstelle(DATE)
+    _, text, entries = repo.lade(DATE)
+    assert [e.artikel.titel for e in entries] == [f"Artikel {i}" for i in (5, 4, 3, 2, 1)]
+    assert [a.link for a in repo.warnungen(DATE)] == [f"https://bsi.example/{i}" for i in (5, 4, 3, 2, 1, 0)]
+    assert {a.status for a in repo.warnungen(DATE)} == {ArtikelStatus.IM_BRIEFING}
+    assert text == "1 weiterer relevanter Artikel wurde nicht aufgenommen."
+    assert not any("Warnung" in titel for titel in llm.aufrufe)
+
+    assert repo.warnungen_fuer_datum(DATE) == []
+    repo.beanspruche(DATE)
+    assert len(repo.warnungen_fuer_datum(DATE)) == 6
+    # The next briefing does not repeat them.
+    assert BriefingService(repo, llm).erstelle(DATE + timedelta(days=1))
+    assert repo.warnungen(DATE + timedelta(days=1)) == []
+
+
+def test_only_critical_warnings_do_not_claim_that_nothing_is_relevant(repos) -> None:
+    artikel_repo, repo = repos
+    _warnung(artikel_repo, 1)
+    BriefingService(repo, FakeLLM()).erstelle(DATE)
+    assert repo.lade(DATE)[1] == (
+        "Keine weiteren relevanten Nachrichten heute. Die verfügbaren Nachrichtenquellen wurden geprüft."
+    )
+
+
+def test_warnings_beyond_the_message_limit_follow_in_the_next_briefing(repos) -> None:
+    artikel_repo, repo = repos
+    fehler = {}
+    for i in range(20):
+        titel = f"{i:02}" + "T" * 300
+        artikel_repo.speichere(Artikel.eingegangen(
+            Quelle.HEISE, f"https://example.com/{i}/" + "a" * 990, titel, NOW, NOW + timedelta(minutes=i),
+        ).bewerte(RelevanzScore(8)))
+        if i >= 5:
+            fehler[titel] = LLMAntwortUngueltigError("x")
+        else:
+            fehler[titel] = ("Real Estate & ESG", "z" * 300)
+        _warnung(artikel_repo, i, f"[NEU] [kritisch] {i:02}" + "W" * 200)
+    service = BriefingService(repo, TeilweiseLLM(fehler))
+    gemeldet: list[str] = []
+    for tag in range(8):
+        datum = DATE + timedelta(days=tag)
+        service.erstelle(datum, True, "Hinweis: 100 Artikel konnten nicht bewertet werden.")
+        _, hinweis, entries = repo.lade(datum)
+        warnungen = repo.warnungen(datum)
+        gemeldet += [a.link for a in warnungen]
+        offen = 20 - len(gemeldet)
+        assert ("weitere kritische BSI-Warnung" in hinweis) == (offen > 0)
+        nachricht = formatiere_briefing(hinweis, entries, warnungen)
+        assert sichtbare_laenge(nachricht) <= 4096
+        assert warnungen or not offen
+    assert len(gemeldet) == len(set(gemeldet)) == 20
+
+
+def _lange_warnung(
+    repo: ArtikelRepository, i: int, eingegangen_am: datetime = NOW,
+    veroeffentlicht_am: datetime | None = None,
+) -> Artikel:
+    artikel = Artikel.eingegangen(
+        Quelle.BSI, f"https://bsi.example/{i}", f"[NEU] [kritisch] {i:03}" + "😀" * 100,
+        veroeffentlicht_am or NOW + timedelta(minutes=i), eingegangen_am,
+    ).bewerte(RelevanzScore(10))
+    repo.speichere(artikel)
+    return artikel
+
+
+def test_warnings_use_all_the_space_that_the_news_leave(repos) -> None:
+    artikel_repo, repo = repos
+    fehler = {}
+    for i in range(5):
+        titel = f"{i}" + "😀" * 100
+        artikel_repo.speichere(Artikel.eingegangen(
+            Quelle.HEISE, f"https://example.com/{i}", titel, NOW, NOW,
+        ).bewerte(RelevanzScore(8)))
+        fehler[titel] = ("Enterprise IT & Cyber", "ä" * 300)
+    for i in range(60):
+        _lange_warnung(artikel_repo, i)
+    service = BriefingService(repo, TeilweiseLLM(fehler))
+    laengen = []
+    for tag in range(2):
+        datum = DATE + timedelta(days=tag)
+        service.erstelle(datum, True, "Hinweis: 100 Artikel konnten nicht bewertet werden.")
+        _, text, entries = repo.lade(datum)
+        laengen.append(sichtbare_laenge(formatiere_briefing(text, entries, repo.warnungen(datum))))
+    # Another warning of about 105 units would not have fitted.
+    assert all(3880 < laenge <= 4000 for laenge in laengen)
+    assert len(repo.warnungen(DATE + timedelta(days=1))) > len(repo.warnungen(DATE)) > 10
+
+
+def test_many_short_warnings_stay_below_the_link_limit_of_telegram(repos) -> None:
+    artikel_repo, repo = repos
+    for i in range(60):
+        _warnung(artikel_repo, i, f"[kritisch] {i}")
+    BriefingService(repo, FakeLLM()).erstelle(DATE)
+    assert len(repo.warnungen(DATE)) == 40
+    assert "20 weitere kritische BSI-Warnungen folgen in den nächsten Briefings." in repo.lade(DATE)[1]
+
+
+def test_held_back_warnings_come_before_newer_ones(repos) -> None:
+    artikel_repo, repo = repos
+    service = BriefingService(repo, FakeLLM())
+    for i in range(50):
+        _lange_warnung(artikel_repo, i)
+    service.erstelle(DATE)
+    zuerst = {a.id for a in repo.warnungen(DATE)}
+    offen = [a.id for a in artikel_repo.lies_alle_mit_status(ArtikelStatus.BEWERTET)]
+    assert 0 < len(offen) < 38
+    for i in range(100, 150):
+        # Published earlier, but received later than the held-back ones.
+        _lange_warnung(artikel_repo, i, NOW + timedelta(days=1), NOW - timedelta(minutes=i))
+    service.erstelle(DATE + timedelta(days=1))
+    danach = repo.warnungen(DATE + timedelta(days=1))
+    assert set(offen) <= {a.id for a in danach}
+    assert not zuerst & {a.id for a in danach}
+    # Within the block the latest received warning is on top.
+    assert [a.eingegangen_am for a in danach] == sorted(
+        (a.eingegangen_am for a in danach), reverse=True,
+    )
+
+
+def test_bsi_advisories_do_not_end_the_retries_for_other_news(repos) -> None:
+    artikel_repo, repo = repos
+    insert(artikel_repo, 1)
+    for i in range(6):
+        artikel_repo.speichere(Artikel.eingegangen(
+            Quelle.BSI, f"https://bsi.example/{i}", f"[NEU] [hoch] Meldung {i}", NOW, NOW,
+        ).bewerte(RelevanzScore(8)))
+    llm = TeilweiseLLM({"Artikel 1": LLMNichtErreichbarError("x")})
+    assert not BriefingService(repo, llm).erstelle(DATE, letzter_versuch=False)
+    llm.fehler.clear()
+    assert BriefingService(repo, llm).erstelle(DATE, letzter_versuch=False)
+    titel = [e.artikel.titel for e in repo.lade(DATE)[2]]
+    assert len(titel) == 5
+    assert titel[0] == "Artikel 1"
