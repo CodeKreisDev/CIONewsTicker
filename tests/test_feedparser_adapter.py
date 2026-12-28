@@ -114,3 +114,12 @@ def test_lies_eintraege_raises_on_unparseable_content() -> None:
 
     with pytest.raises(FeedNichtErreichbarError):
         adapter.lies_eintraege(_GARBAGE_CONTENT)
+
+
+def test_http_error_is_not_mistaken_for_an_empty_feed(monkeypatch) -> None:
+    import feedparser
+
+    failed = feedparser.util.FeedParserDict(status=503, entries=[], bozo=False)
+    monkeypatch.setattr(FeedparserAdapter, "_parse_mit_timeout", staticmethod(lambda _: failed))
+    with pytest.raises(FeedNichtErreichbarError, match="503"):
+        FeedparserAdapter().lies_eintraege("https://example.com/feed")

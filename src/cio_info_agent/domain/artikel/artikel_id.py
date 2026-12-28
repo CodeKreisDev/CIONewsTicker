@@ -1,9 +1,9 @@
 """Identity of an Artikel, derived deterministically from its source and link.
 
-Deterministic derivation is the mechanism behind FR2 (no duplicate reporting
-within the dedup window): the same (Quelle, Link) pair always yields the same
-ArtikelId, so existence-checking the repository by ID is sufficient to detect
-a previously-seen article without a separate dedup index.
+Deterministic derivation is the mechanism behind FR2 (no duplicate reporting:
+a delivered link is never sent again): the same (Quelle, Link) pair always
+yields the same ArtikelId, so existence-checking the repository by ID is
+sufficient to detect a previously-seen article without a separate dedup index.
 """
 
 from __future__ import annotations

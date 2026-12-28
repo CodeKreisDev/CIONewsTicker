@@ -60,14 +60,14 @@ Architektur und Code:*
 | Begriff | Bedeutung | Beispiel |
 |---------|-----------|----------|
 | **Artikel** | Ein einzelner über RSS abgerufener News-Beitrag einer Quelle. | Ein CIO.com-Beitrag über eine neue EU-Regulierung. |
-| **Quelle** | Einer der fünf fest definierten RSS-Feeds. | BSI-Presse-Feed. |
+| **Quelle** | Einer der sieben fest definierten RSS-Feeds. | BSI-Presse-Feed. |
 | **Relevanz-Score** | Vom LLM vergebene Zahl 1–10, Relevanz für die Zielperson. | Score 8 für einen BSI-Sicherheitshinweis. |
 | **Schwellenwert** | Score-Grenzwert 7; darunter wird verworfen. | Artikel mit Score 6 erscheint nicht im Briefing. |
 | **Briefing** | Das tägliche, kategorisierte Markdown-Dokument aus den Top-Artikeln. | Das Dokument, das der CIO um 07:00 Uhr erhält. |
 | **Kategorie** | „Real Estate & ESG" oder „Enterprise IT & Cyber". | Ein PropTech-Artikel → „Real Estate & ESG". |
 | **Deep Dive** | Interaktiver Befehl für eine vertiefte Zusammenfassung eines Briefing-Artikels. | `"Deep Dive 2"` für Artikel Nr. 2 im heutigen Briefing. |
 | **Whitelisting** | Beschränkung des Bots auf genau eine Telegram-Chat-ID. | Nachrichten von anderen Chat-IDs werden ignoriert. |
-| **Dedup-Fenster** | 24-Stunden-Zeitraum, in dem ein Artikel nicht erneut gemeldet wird. | Ein gestern gemeldeter Artikel erscheint heute nicht erneut. |
+| **Deduplizierung** | Ein bereits gemeldeter Link wird nie erneut gemeldet. | Ein gestern gemeldeter Artikel erscheint nicht erneut, auch wenn er im Feed bleibt. |
 
 `[GEÄNDERT]` Geklärt: **Ein** Begriff „Artikel" mit Zustandsübergängen
 (Eingegangen → Bewertet → Verworfen/ImBriefing) statt zweier getrennter Begriffe —
@@ -83,7 +83,7 @@ siehe `ArtikelStatus` in Abschnitt 7.
 |--------|-----------|--------------------|-------------|
 | **Artikel** | Ja (eindeutige ID, z. B. abgeleitet aus Quelle+Link) | Titel, Link, Quelle, VeröffentlichtAm, EingegangenAm, RelevanzScore (nach Bewertung), Kategorie (nach Auswahl), ArtikelStatus | Gehört zu genau einer Quelle; kann in einem Briefing referenziert werden |
 | **Briefing** | Ja (Identität = Versanddatum, ein Briefing pro Werktag) | VersandZeitpunkt, VersandStatus, Liste referenzierter Artikel-IDs (max. 5) | Referenziert 0–5 Artikel; referenziert nicht deren internen Zustand, nur die ID |
-| **Quelle** | `[GEÄNDERT]` Value Object (feste Konfiguration von 5 Quellen) — bestätigt durch Validierung; Feed-Gesundheits-Tracking ist bewusst kein Domänenkonzept, sondern Architektur-/Monitoring-Thema | Name, FeedURL | Liefert Artikel |
+| **Quelle** | `[GEÄNDERT]` Value Object (feste Konfiguration von 7 Quellen) — bestätigt durch Validierung; Feed-Gesundheits-Tracking ist bewusst kein Domänenkonzept, sondern Architektur-/Monitoring-Thema | Name, FeedURL | Liefert Artikel |
 | **Whitelist-Chat-ID** | Nein (Value Object, genau ein konfigurierter Wert) | Chat-ID | Bestimmt Zugriff auf das gesamte System |
 | **DeepDiveAnfrage** | `[ANNAHME]` kein eigenständiges, persistiertes Aggregat — kurzlebiger Vorgang, referenziert einen Artikel aus dem aktuellen Briefing | Angefragter Artikel, Zeitpunkt | Bezieht sich auf genau einen Artikel im aktuellen Briefing |
 
@@ -94,14 +94,13 @@ das Dedup-Fenster, das Tage-übergreifend prüft).
 
 ### 4.2 Datenherkunft
 
-Ausschließlich die RSS-Feeds der fünf definierten Quellen — keine manuelle Eingabe,
+Ausschließlich die RSS-Feeds der sieben definierten Quellen — keine manuelle Eingabe,
 keine widersprüchlichen Quellen mit Prioritätskonflikt (jeder Artikel stammt eindeutig
 aus genau einer Quelle).
 
 ### 4.3 Datenlebenszyklus
 
-Das 24-Stunden-Dedup-Fenster verlangt, dass `Artikel` mindestens so lange nachverfolgt
-werden, wie ein erneuter Ingestion-Lauf stattfindet. `[OFFEN]` Ob Artikel darüber
+Die Deduplizierung verlangt, dass gemeldete `Artikel` dauerhaft nachverfolgt werden. `[OFFEN]` Ob Artikel darüber
 hinaus dauerhaft aufbewahrt werden (insbesondere verworfene, Score < 7, für
 Audit-Zwecke), ist eine bereits im PRD offen geführte Frage (→ Architektur-Phase).
 
@@ -118,7 +117,7 @@ Zwei zeitlich getrennte Abläufe pro Werktag: der nächtliche Ingestion/Scoring/
 
 | Schritt | Wer | Was | Output |
 |---------|-----|-----|--------|
-| 1. Ingestion | System/Scheduler | Ruft alle 5 Feeds ab; neue Links werden als `Artikel` im Status „Eingegangen" angelegt; bereits in den letzten 24h gemeldete Links werden nicht erneut angelegt (Dedup, R2). | Menge neuer „Eingegangen"-Artikel |
+| 1. Ingestion | System/Scheduler | Ruft alle 7 Feeds ab; neue Links werden als `Artikel` im Status „Eingegangen" angelegt; bereits bekannte Links werden nicht erneut angelegt (Dedup, R2). | Menge neuer „Eingegangen"-Artikel |
 | 2. Scoring | Domain Service (LLM-gestützt) | Bewertet jeden „Eingegangen"-Artikel, setzt `RelevanzScore`, Zustandswechsel zu „Bewertet". | Bewertete Artikel |
 | 3. Filterung | Domain Service | Artikel mit Score < 7 → Zustand „Verworfen" (R1). | Kandidatenmenge (Score ≥ 7) |
 | 4. Synthese | Domain Service | Wählt bis zu 5 Top-Artikel aus der Kandidatenmenge, ordnet jedem eine Kategorie zu, erstellt das `Briefing`-Aggregat für den Tag; gewählte Artikel → Zustand „ImBriefing" (R4). | `Briefing` (Entwurf) |
@@ -137,7 +136,7 @@ Zwei zeitlich getrennte Abläufe pro Werktag: der nächtliche Ingestion/Scoring/
 | # | Regel | Wann greift sie | Bei Verletzung |
 |---|-------|-----------------|----------------|
 | R1 | Ein Artikel mit `RelevanzScore` < 7 darf niemals im Briefing erscheinen. | Bei der Filterung (Schritt 3). | Artikel bleibt im Zustand „Verworfen", wird nie referenziert. |
-| R2 | Ein Artikel darf innerhalb des 24h-Dedup-Fensters nicht zweimal gemeldet werden. | Bei der Ingestion (Schritt 1). | Kein neuer Artikel-Datensatz; bestehender wird nicht erneut berücksichtigt. |
+| R2 | Ein Artikel darf nicht zweimal gemeldet werden. | Bei der Ingestion (Schritt 1). | Kein neuer Artikel-Datensatz; bestehender wird nicht erneut berücksichtigt. |
 | R3 | Jeden Werktag erfolgt um 07:00 Uhr entweder ein Briefing (3–5 Artikel) oder eine explizite Leer-Nachricht — nie Stille. | Bei der Zustellung (Schritt 5). | Verletzung = Vertrauensbruch (siehe Brief); muss durch Monitoring erkannt werden. |
 | R4 | Jeder Artikel im Briefing ist genau einer Kategorie zugeordnet. | Bei der Synthese (Schritt 4). | Briefing gilt als unvollständig/inkonsistent. |
 | R5 | Deep Dive ist ausschließlich auf Artikel des aktuellen Tages-Briefings anwendbar — kein freies Themen-Deep-Dive. | Bei jeder Deep-Dive-Anfrage. | Anfrage wird mit Hinweis abgelehnt, dass nur Briefing-Artikel unterstützt werden. |
@@ -176,6 +175,7 @@ Eingegangen → Bewertet → Verworfen
   von „nie relevant gewesen" (`Verworfen`).
 - **Bewertet → ImBriefing:** automatisch, wenn Score ≥ 7 **und** der Artikel bei der
   Top-5-Auswahl berücksichtigt wird.
+- **ImBriefing** ist ein Endzustand: Ein gemeldeter Link wird nie erneut gemeldet.
 
 ---
 
@@ -183,8 +183,8 @@ Eingegangen → Bewertet → Verworfen
 
 | Richtung | Partner | Format | Häufigkeit | Fehlerfall |
 |----------|---------|--------|-----------|------------|
-| Upstream | CIO.com, BSI, Haufe Immobilien, Propmodo, Bitkom Presse-Feed | RSS | 1×/Tag (nächtlich) | Einzelne Quelle fällt aus → übrige Quellen unbeeinflusst (FR-1); Monitoring-Konzept noch offen (PRD §8). |
-| Downstream | CIO (Telegram) | Markdown-Nachricht | 1×/Werktag (07:00 Uhr) + ad-hoc bei Deep Dive | Zustellung schlägt fehl → `[OFFEN]`, kein Fallback-Kanal spezifiziert (siehe Brief-Risiken). |
+| Upstream | CIO.com, BSI, Haufe Immobilien, Propmodo, Bitkom Presse-Feed, Heise, Golem | RSS | alle 2 Stunden, Auswertung 1×/Tag (nächtlich) | Einzelne Quelle fällt aus → übrige Quellen unbeeinflusst (FR-1); Monitoring-Konzept noch offen (PRD §8). |
+| Downstream | CIO (Telegram) | Markdown-Nachricht | 1×/Werktag (07:00 Uhr) + ad-hoc bei Deep Dive | Sicher nicht zugestellt → Wiederholung alle 5 Minuten; ungewiss → keine automatische Wiederholung. Kein Fallback-Kanal (siehe Brief-Risiken). |
 
 ## 9. Berechnungen & Algorithmen
 

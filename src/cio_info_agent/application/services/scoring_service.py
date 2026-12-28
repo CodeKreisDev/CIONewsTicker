@@ -8,6 +8,7 @@ further in the pipeline.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass, field
 
 from cio_info_agent.application.ports.artikel_repository_port import ArtikelRepositoryPort
@@ -23,6 +24,12 @@ from cio_info_agent.domain.artikel.exception.ungueltiger_relevanz_score_error im
 )
 from cio_info_agent.domain.artikel.relevanz_score import RelevanzScore
 
+LOG = logging.getLogger(__name__)
+
+# After this many consecutive failures to reach the LLM, further calls are
+# pointless: they would only block the pipeline until every one times out.
+MAX_AUSFAELLE_IN_FOLGE = 5
+
 
 @dataclass(frozen=True)
 class ScoringErgebnis:
@@ -31,6 +38,8 @@ class ScoringErgebnis:
     bewertete_artikel: list[Artikel] = field(default_factory=list)
     verworfene_artikel: list[Artikel] = field(default_factory=list)
     fehlgeschlagene_artikel: list[Artikel] = field(default_factory=list)
+    # The run ended in a lasting outage, so its results are incomplete.
+    llm_ausgefallen: bool = False
 
 
 class ScoringService:
@@ -46,7 +55,8 @@ class ScoringService:
         A failed scoring attempt (unreachable LLM or an unparseable
         response) leaves that single Artikel in EINGEGANGEN — it is retried
         on a future run — and does not prevent the remaining Artikel from
-        being scored (FR3, FR4).
+        being scored (FR3, FR4). Only a lasting outage ends the run early; the
+        remaining Artikel are then reported as failed, too.
         """
         bewertete_artikel: list[Artikel] = []
         verworfene_artikel: list[Artikel] = []
@@ -54,17 +64,32 @@ class ScoringService:
 
         eingegangene_artikel = self._repository.lies_alle_mit_status(ArtikelStatus.EINGEGANGEN)
 
-        for artikel in eingegangene_artikel:
+        fehlerarten: set[tuple[str, str]] = set()
+        ausfaelle_in_folge = 0
+
+        for index, artikel in enumerate(eingegangene_artikel):
+            if ausfaelle_in_folge == MAX_AUSFAELLE_IN_FOLGE:
+                LOG.error("LLM is unavailable; scoring stopped early")
+                fehlgeschlagene_artikel.extend(eingegangene_artikel[index:])
+                break
             try:
                 score_wert = self._llm_port.bewerte_relevanz(artikel.titel, artikel.beschreibung)
                 score = RelevanzScore(score_wert)
-            except (LLMNichtErreichbarError, LLMAntwortUngueltigError, UngueltigerRelevanzScoreError):
+            except (LLMNichtErreichbarError, LLMAntwortUngueltigError, UngueltigerRelevanzScoreError) as fehler:
                 # A defensive catch for UngueltigerRelevanzScoreError: it
                 # guards against any LLMPort implementation that fails to
                 # validate its own 1-10 range before returning — not just
                 # OpenAILLMAdapter, which already validates internally.
                 fehlgeschlagene_artikel.append(artikel)
+                nicht_erreichbar = isinstance(fehler, LLMNichtErreichbarError)
+                ausfaelle_in_folge = ausfaelle_in_folge + 1 if nicht_erreichbar else 0
+                fehlerart = (type(fehler).__name__, type(fehler.__cause__).__name__)
+                if fehlerart not in fehlerarten:
+                    fehlerarten.add(fehlerart)
+                    LOG.error("LLM scoring error: %s (cause: %s)", *fehlerart)
                 continue
+
+            ausfaelle_in_folge = 0
 
             bewerteter_artikel = artikel.bewerte(score)
 
@@ -80,4 +105,5 @@ class ScoringService:
             bewertete_artikel=bewertete_artikel,
             verworfene_artikel=verworfene_artikel,
             fehlgeschlagene_artikel=fehlgeschlagene_artikel,
+            llm_ausgefallen=ausfaelle_in_folge == MAX_AUSFAELLE_IN_FOLGE,
         )

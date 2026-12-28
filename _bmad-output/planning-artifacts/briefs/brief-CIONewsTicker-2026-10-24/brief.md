@@ -96,7 +96,7 @@ vor — bitte korrigieren, falls andere Prioritäten gelten:
 - LLM-Scoring (1–10) und Filterung (Schwelle ≥ 7).
 - Kategorisierte Markdown-Synthese („Real Estate & ESG" / „Enterprise IT & Cyber").
 - Interaktiver `"Deep Dive [Link/Thema]"`-Befehl.
-- Deduplizierung: keine Mehrfachmeldung von News der letzten 24 Stunden.
+- Deduplizierung: jede Nachricht wird höchstens einmal gemeldet.
 - Chat-ID-Whitelisting auf genau den einen CIO.
 
 **Explizit außerhalb des Scope:**

@@ -1,4 +1,4 @@
-"""The five fixed public RSS sources this system ingests from.
+"""The seven fixed public RSS sources this system ingests from.
 
 Modeled as a closed enum rather than a free value object: the set of sources
 is a product decision (see the Product Brief), not something a developer can
@@ -12,10 +12,12 @@ from enum import Enum
 
 
 class Quelle(str, Enum):
-    """One of the five fixed, publicly accessible RSS sources."""
+    """One of the seven fixed, publicly accessible RSS sources."""
 
     CIO_COM = "cio_com"
     BSI = "bsi"
     HAUFE_IMMOBILIEN = "haufe_immobilien"
     PROPMODO = "propmodo"
     BITKOM = "bitkom"
+    HEISE = "heise"
+    GOLEM = "golem"

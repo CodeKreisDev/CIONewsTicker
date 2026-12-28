@@ -1,4 +1,4 @@
-"""Port for scoring an Artikel's relevance via an LLM.
+"""Port for relevance scoring, briefing synthesis and deep dives via an LLM.
 
 Infrastructure provides the concrete provider adapter; the application layer
 only ever depends on this Protocol (AD-6), so the LLM provider is swappable
@@ -19,7 +19,7 @@ class LLMNichtErreichbarError(RuntimeError):
 
 
 class LLMAntwortUngueltigError(RuntimeError):
-    """Raised when the LLM responded, but not with a parseable 1-10 score.
+    """Raised when the LLM responded, but the answer is incomplete or unusable.
 
     Handled the same way as LLMNichtErreichbarError by the caller: the
     Artikel in question is simply not scored this run, nothing crashes.
@@ -27,7 +27,7 @@ class LLMAntwortUngueltigError(RuntimeError):
 
 
 class LLMPort(Protocol):
-    """Scores a single Artikel's relevance for the CIO persona."""
+    """Public-news LLM operations for the CIO persona."""
 
     def bewerte_relevanz(self, titel: str, beschreibung: str) -> int:
         """Return a relevance score from 1 (irrelevant) to 10 (critical).
@@ -37,4 +37,19 @@ class LLMPort(Protocol):
             LLMAntwortUngueltigError: if the response could not be parsed
                 into a valid 1-10 integer.
         """
+        ...
+
+    def fasse_zusammen(self, titel: str, beschreibung: str) -> tuple[str, str]:
+        """Return a category and a German briefing summary of at most 300 characters.
+
+        Longer provider answers are shortened, not rejected.
+
+        Raises:
+            LLMNichtErreichbarError: if the provider could not be reached.
+            LLMAntwortUngueltigError: if the answer holds no JSON object with both texts.
+        """
+        ...
+
+    def vertiefe(self, titel: str, text: str) -> str:
+        """Return a German deep dive based on the public article text."""
         ...

@@ -9,7 +9,7 @@ Artikel in the EINGEGANGEN state via the `eingegangen` factory; `bewerte` and
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 from cio_info_agent.domain.artikel.artikel_status import ArtikelStatus
@@ -18,6 +18,8 @@ from cio_info_agent.domain.artikel.exception.ungueltiger_zustandsuebergang_error
 )
 from cio_info_agent.domain.artikel.quelle import Quelle
 from cio_info_agent.domain.artikel.relevanz_score import RelevanzScore
+
+_MAX_ALTER = timedelta(days=3)
 
 
 @dataclass(frozen=True)
@@ -79,6 +81,10 @@ class Artikel:
             beschreibung=beschreibung,
         )
 
+    def ist_veraltet(self) -> bool:
+        """Return True if the article was already too old for news when ingested."""
+        return self.eingegangen_am - self.veroeffentlicht_am > _MAX_ALTER
+
     def bewerte(self, score: RelevanzScore) -> "Artikel":
         """Record a relevance score, transitioning EINGEGANGEN -> BEWERTET.
 
@@ -112,3 +118,22 @@ class Artikel:
             )
         return replace(self, status=ArtikelStatus.VERWORFEN)
 
+    def ins_briefing_aufnehmen(self) -> "Artikel":
+        """Transition a relevant, scored article into the briefing."""
+        self._pruefe_briefing_kandidat()
+        return replace(self, status=ArtikelStatus.IM_BRIEFING)
+
+    def nicht_auswaehlen(self) -> "Artikel":
+        """Record that a relevant candidate was not selected."""
+        self._pruefe_briefing_kandidat()
+        return replace(self, status=ArtikelStatus.QUALIFIZIERT_NICHT_AUSGEWAEHLT)
+
+    def _pruefe_briefing_kandidat(self) -> None:
+        if (
+            self.status != ArtikelStatus.BEWERTET
+            or self.relevanz_score is None
+            or not self.relevanz_score.ist_relevant()
+        ):
+            raise UngueltigerZustandsuebergangError(
+                "Only a scored, relevant Artikel can be selected for a briefing."
+            )

@@ -132,7 +132,7 @@ graph LR
 C4Context
   Person(cio, "CIO", "Einziger Nutzer, Telegram")
   System(agent, "CIO Info Agent", "Python-Prozess auf einer VPS")
-  System_Ext(feeds, "RSS-Quellen", "CIO.com, BSI, Haufe, Propmodo, Bitkom")
+  System_Ext(feeds, "RSS-Quellen", "CIO.com, BSI, Haufe, Propmodo, Bitkom, Heise, Golem")
   System_Ext(llm, "LLM-API", "Scoring & Synthese")
   System_Ext(telegram, "Telegram API", "Long Polling")
 

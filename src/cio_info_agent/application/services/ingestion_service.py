@@ -1,4 +1,4 @@
-"""Orchestrates ingestion of new Artikel across all five configured sources.
+"""Orchestrates ingestion of new Artikel across all seven configured sources.
 
 Resilience (FR1) and deduplication (FR2) are deliberately visible here, in the
 application layer, rather than hidden inside an adapter — this is the use
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import logging
 
 from cio_info_agent.application.ports.artikel_repository_port import (
     ArtikelRepositoryPort,
@@ -18,7 +19,10 @@ from cio_info_agent.application.ports.artikel_repository_port import (
 from cio_info_agent.application.ports.feed_port import FeedNichtErreichbarError, FeedPort
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.artikel_id import ArtikelId
+from cio_info_agent.domain.artikel.link import ist_gueltiger_artikel_link
 from cio_info_agent.domain.artikel.quelle import Quelle
+
+LOG = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -43,7 +47,7 @@ class IngestionService:
         self._quellen_feed_urls = quellen_feed_urls
 
     def ingestiere_alle_quellen(self) -> IngestionErgebnis:
-        """Ingest new Artikel from every configured source.
+        """Ingest new, recent Artikel from every configured source.
 
         A source that cannot be read is recorded in
         `IngestionErgebnis.fehlgeschlagene_quellen` and does not prevent the
@@ -51,6 +55,9 @@ class IngestionService:
         """
         neue_artikel: list[Artikel] = []
         fehlgeschlagene_quellen: list[Quelle] = []
+        # One timestamp per run: the order of the entries within a feed must
+        # not influence the ranking by ingestion time.
+        jetzt = datetime.now(timezone.utc)
 
         for quelle, feed_url in self._quellen_feed_urls.items():
             try:
@@ -60,7 +67,7 @@ class IngestionService:
                 continue
 
             for eintrag in eintraege:
-                if not eintrag.link:
+                if not ist_gueltiger_artikel_link(eintrag.link):
                     # Defense in depth: an Artikel's identity is derived from
                     # (quelle, link) — an entry without a link can never be
                     # safely deduplicated (every such entry from one source
@@ -68,13 +75,13 @@ class IngestionService:
                     # for FR8's future Deep Dive to link back to. Any FeedPort
                     # implementation, not only FeedparserAdapter, is guarded
                     # here.
+                    LOG.warning("Skipping invalid article link from source %s", quelle.value)
                     continue
 
                 artikel_id = ArtikelId.von_quelle_und_link(quelle, eintrag.link)
                 if self._repository.existiert(artikel_id):
                     continue
 
-                jetzt = datetime.now(timezone.utc)
                 artikel = Artikel.eingegangen(
                     quelle=quelle,
                     link=eintrag.link,
@@ -83,6 +90,8 @@ class IngestionService:
                     eingegangen_am=jetzt,
                     beschreibung=eintrag.beschreibung,
                 )
+                if artikel.ist_veraltet():
+                    continue
                 self._repository.speichere(artikel)
                 neue_artikel.append(artikel)
 

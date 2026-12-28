@@ -2,7 +2,7 @@
 title: "CIO Info Agent (Real Estate Edition)"
 status: final
 created: 2026-10-24
-updated: 2026-10-24
+updated: 2026-12-28
 ---
 
 # PRD: CIO Info Agent (Real Estate Edition)
@@ -62,8 +62,8 @@ Mehrbenutzer-Erweiterung ist kein Ziel dieses PRDs.
 ## 3. Glossar
 
 - **Artikel** — ein einzelner über RSS abgerufener News-Beitrag einer Quelle.
-- **Quelle** — einer der fünf fest definierten RSS-Feeds (CIO.com, BSI, Haufe
-  Immobilien, Propmodo, Bitkom Presse-Feed).
+- **Quelle** — einer der sieben fest definierten RSS-Feeds (CIO.com, BSI, Haufe
+  Immobilien, Propmodo, Bitkom Presse-Feed, Heise, Golem).
 - **Relevanz-Score** — vom LLM vergebene Zahl 1–10, die die Relevanz eines Artikels für
   die Zielperson „CIO im Immobiliensektor" ausdrückt.
 - **Schwellenwert** — der Score-Grenzwert 7; Artikel darunter werden verworfen.
@@ -75,31 +75,33 @@ Mehrbenutzer-Erweiterung ist kein Ziel dieses PRDs.
   einzelnen Quelle liefert.
 - **Whitelisting** — die Beschränkung des Bots auf genau eine konfigurierte
   Telegram-Chat-ID.
-- **Dedup-Fenster** — der 24-Stunden-Zeitraum, innerhalb dessen ein Artikel nicht
-  erneut gemeldet werden darf.
+- **Deduplizierung** — ein bereits gemeldeter Artikel-Link wird nie erneut gemeldet
+  (Entscheidung 2026-12-28, vorher 24-Stunden-Fenster).
 
 ## 4. Features
 
 ### 4.1 Ingestion
 
 **Beschreibung:** Das System ruft einmal täglich, nachts gegen 04:00 Uhr, die RSS-Feeds
-der fünf definierten Quellen ab und bereitet neue Artikel für die Bewertung vor.
+der sieben definierten Quellen ab und bereitet neue Artikel für die Bewertung vor.
 `[ASSUMPTION]` Die genaue Uhrzeit (04:00) ist ein Richtwert aus dem Ursprungsdokument,
 keine harte Vorgabe.
 
 #### FR-1: Täglicher Feed-Abruf
 
-Das System ruft 1× täglich die RSS-Feeds aller fünf definierten Quellen ab.
+Das System ruft mindestens 1× täglich die RSS-Feeds aller sieben definierten Quellen ab.
+Zusätzlich liest es sie alle zwei Stunden ohne LLM-Aufruf ein, weil einzelne Feeds (BSI)
+nur wenige Stunden abdecken. Neue Einträge, die vor mehr als drei Tagen veröffentlicht
+wurden, werden übersprungen.
 
 **Consequences (testable):**
-- Alle fünf Quellen werden bei jedem Lauf angefragt, unabhängig davon, ob eine Quelle
+- Alle sieben Quellen werden bei jedem Lauf angefragt, unabhängig davon, ob eine Quelle
   beim letzten Lauf fehlgeschlagen ist.
 - Ein Fehlschlag einer einzelnen Quelle blockiert nicht den Abruf der übrigen Quellen.
 
-#### FR-2: Deduplizierung über 24 Stunden
+#### FR-2: Deduplizierung
 
-Das System darf keinen Artikel erneut melden, der innerhalb der letzten 24 Stunden
-bereits im Briefing enthalten war.
+Ein bereits gemeldeter Link wird nie erneut gemeldet.
 
 **Consequences (testable):**
 - Ein Artikel, der gestern im Briefing war, erscheint heute nicht erneut, selbst wenn
@@ -195,6 +197,9 @@ Briefing (z. B. per Nummer/Titel).
 - Die Antwort ist eine eigenständige, tiefere Zusammenfassung — keine bloße Wiederholung
   des Briefing-Eintrags.
 
+- Liefert eine Quelle keinen lesbaren Artikeltext (derzeit BSI und Golem), antwortet der
+  Bot mit einer verständlichen Meldung und dem Link, statt Inhalte zu erfinden.
+
 **Out of Scope:**
 - Keine Umgehung von Paywalls (siehe Guardrails, §Constraints).
 - **Kein freies Themen-/Stichwort-basiertes Deep Dive außerhalb des Tages-Briefings** —
@@ -237,15 +242,15 @@ whitelisteten Telegram-Chat-ID; Nachrichten von anderen Absendern werden ignorie
 - Keine Umgehung von Paywalls — ausschließlich öffentliche RSS-Feeds und offene APIs.
 - Kein interner Unternehmenskontext als LLM-Input — der Agent arbeitet ausschließlich
   auf Basis externer, öffentlicher News.
-- Keine zusätzlichen Quellen über die fünf definierten hinaus im MVP.
+- Keine zusätzlichen Quellen über die sieben definierten hinaus im MVP.
 - Kein Abruf vergangener Briefings auf Zuruf im MVP (siehe Open Question §8.1).
 
 ## 6. MVP Scope
 
 ### 6.1 In Scope
 
-- Täglicher automatisierter RSS-Abruf der fünf definierten Quellen (FR-1).
-- Deduplizierung über ein 24-Stunden-Fenster (FR-2).
+- Täglicher automatisierter RSS-Abruf der sieben definierten Quellen (FR-1).
+- Deduplizierung: jeder Link wird höchstens einmal gemeldet (FR-2).
 - LLM-Relevanz-Scoring und Filterung bei Schwellenwert 7 (FR-3, FR-4).
 - Kategorisierte Markdown-Synthese (FR-5).
 - Pünktliche Werktags-Zustellung 07:00 Uhr inkl. expliziter Leer-Nachricht (FR-6, FR-7).
@@ -258,7 +263,7 @@ whitelisteten Telegram-Chat-ID; Nachrichten von anderen Absendern werden ignorie
   v2-Planung (siehe Brief).
 - Abruf vergangener Briefings, manueller "Jetzt aktualisieren"-Befehl — potenzielle v2
   Erweiterung `[NOTE FOR PM]`, siehe Open Questions.
-- Erweiterung der Quellenliste über die fünf definierten hinaus — v2, abhängig von
+- Erweiterung der Quellenliste über die sieben definierten hinaus — v2, abhängig von
   Nutzungserfahrung.
 - Feiertagskalender-Logik für die Zustellung — v2, siehe Open Question §8.2.
 
@@ -331,7 +336,7 @@ whitelisteten Telegram-Chat-ID; Nachrichten von anderen Absendern werden ignorie
 
 ## Cross-Cutting NFRs
 
-- **Zuverlässigkeit:** Keine doppelten Nachrichten innerhalb von 24 Stunden (FR-2);
+- **Zuverlässigkeit:** Keine doppelten Nachrichten (FR-2);
   niemals Stille statt einer erwarteten täglichen Nachricht (FR-6, FR-7).
 - **Robustheit gegenüber Quellenausfällen:** Der Ausfall einzelner Feeds darf weder den
   gesamten Lauf blockieren noch unbemerkt bleiben (FR-1, FR-7).

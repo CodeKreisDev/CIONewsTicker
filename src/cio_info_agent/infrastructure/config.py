@@ -27,6 +27,11 @@ def _require_env(name: str) -> str:
     return value
 
 
+def optional_env(name: str) -> str:
+    """Return the stripped value; a blank variable counts as not set."""
+    return os.environ.get(name, "").strip()
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Immutable application configuration loaded from environment variables.
@@ -38,6 +43,7 @@ class AppConfig:
     telegram_bot_token: str = field(repr=False)
     telegram_chat_id: str = field(repr=False)
     llm_api_key: str = field(repr=False)
+    llm_provider: str = "openai"
 
     @classmethod
     def from_env(cls) -> "AppConfig":
@@ -47,8 +53,17 @@ class AppConfig:
             MissingConfigError: if a required environment variable is missing
                 or blank.
         """
+        chat_id = _require_env("TELEGRAM_CHAT_ID").strip()
+        if not chat_id.isascii() or not chat_id.isdigit() or int(chat_id) <= 0:
+            raise ValueError("TELEGRAM_CHAT_ID must be a positive numeric private chat ID.")
+        provider = optional_env("LLM_PROVIDER").lower()
+        if not provider:
+            provider = "anthropic" if optional_env("ANTHROPIC_API_KEY") else "openai"
+        if provider not in ("anthropic", "openai"):
+            raise ValueError("LLM_PROVIDER must be 'anthropic' or 'openai'.")
         return cls(
             telegram_bot_token=_require_env("TELEGRAM_BOT_TOKEN"),
-            telegram_chat_id=_require_env("TELEGRAM_CHAT_ID"),
-            llm_api_key=_require_env("LLM_API_KEY"),
+            telegram_chat_id=chat_id,
+            llm_api_key=_require_env("ANTHROPIC_API_KEY" if provider == "anthropic" else "LLM_API_KEY"),
+            llm_provider=provider,
         )

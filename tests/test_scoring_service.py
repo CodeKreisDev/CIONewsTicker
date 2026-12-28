@@ -111,3 +111,65 @@ def test_failed_artikel_remains_eingegangen_for_a_future_retry() -> None:
     verbleibende = repository.lies_alle_mit_status(ArtikelStatus.EINGEGANGEN)
     assert len(verbleibende) == 1
     assert verbleibende[0].titel == "Fails to score"
+
+
+class ReihenfolgeLLM:
+    """Plays back scores and errors in order; repeats the last one."""
+
+    def __init__(self, *antworten: int | Exception) -> None:
+        self._antworten = list(antworten)
+        self.aufrufe = 0
+
+    def bewerte_relevanz(self, titel: str, beschreibung: str) -> int:
+        self.aufrufe += 1
+        antwort = self._antworten.pop(0) if len(self._antworten) > 1 else self._antworten[0]
+        if isinstance(antwort, Exception):
+            raise antwort
+        return antwort
+
+
+def _bewerte(llm: ReihenfolgeLLM, anzahl: int):
+    artikel = [_eingegangener_artikel(str(i), f"https://example.com/{i}") for i in range(anzahl)]
+    return ScoringService(llm, FakeArtikelRepository(artikel)).bewerte_und_filtere_alle()
+
+
+def test_scoring_stops_after_five_consecutive_unreachable_errors() -> None:
+    llm = ReihenfolgeLLM(LLMNichtErreichbarError("down"))
+    ergebnis = _bewerte(llm, 20)
+    assert llm.aufrufe == 5
+    assert len(ergebnis.fehlgeschlagene_artikel) == 20
+    assert ergebnis.llm_ausgefallen
+
+
+def test_outage_at_the_very_end_of_the_run_is_reported() -> None:
+    ergebnis = _bewerte(ReihenfolgeLLM(2, LLMNichtErreichbarError("down")), 6)
+    assert len(ergebnis.fehlgeschlagene_artikel) == 5
+    assert ergebnis.llm_ausgefallen
+
+
+def test_success_resets_the_outage_counter() -> None:
+    down = LLMNichtErreichbarError("down")
+    llm = ReihenfolgeLLM(*[down] * 4, 8, *[down] * 4, 8)
+    ergebnis = _bewerte(llm, 12)
+    assert llm.aufrufe == 12
+    assert len(ergebnis.bewertete_artikel) == 4
+    assert len(ergebnis.fehlgeschlagene_artikel) == 8
+    assert not ergebnis.llm_ausgefallen
+
+
+def test_invalid_answers_do_not_count_as_an_outage() -> None:
+    llm = ReihenfolgeLLM(LLMAntwortUngueltigError("garbage"))
+    ergebnis = _bewerte(llm, 20)
+    assert len(ergebnis.fehlgeschlagene_artikel) == 20
+    assert llm.aufrufe == 20
+    assert not ergebnis.llm_ausgefallen
+
+
+def test_each_kind_of_scoring_failure_is_logged_once_with_its_cause(caplog) -> None:
+    timeout, auth = LLMNichtErreichbarError("secret"), LLMNichtErreichbarError("secret")
+    timeout.__cause__, auth.__cause__ = TimeoutError("secret"), PermissionError("secret")
+    _bewerte(ReihenfolgeLLM(timeout, auth, 3, timeout, auth, LLMAntwortUngueltigError("secret")), 8)
+    fehler = [r.getMessage() for r in caplog.records if "LLM" in r.getMessage()]
+    assert len(fehler) == 3
+    assert "TimeoutError" in fehler[0] and "PermissionError" in fehler[1]
+    assert "secret" not in caplog.text

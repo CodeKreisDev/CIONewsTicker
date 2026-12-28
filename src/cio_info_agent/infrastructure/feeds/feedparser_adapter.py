@@ -34,6 +34,10 @@ class FeedparserAdapter:
         """
         geparst = self._parse_mit_timeout(feed_url)
 
+        status = getattr(geparst, "status", None)
+        if status is not None and status >= 400:
+            raise FeedNichtErreichbarError(f"Feed returned HTTP status {status}.")
+
         if getattr(geparst, "bozo", False) and not geparst.entries:
             bozo_exception = getattr(geparst, "bozo_exception", None)
             raise FeedNichtErreichbarError(
@@ -44,7 +48,7 @@ class FeedparserAdapter:
         for entry in geparst.entries:
             # A single malformed entry (e.g. an unparseable publish date)
             # must never crash the whole feed — let alone the whole
-            # ingestion run across all five sources (FR1). Skip just that
+            # ingestion run across all seven sources (FR1). Skip just that
             # entry instead of letting the exception propagate.
             eintrag = self._zu_feed_eintrag(entry)
             if eintrag is not None:
