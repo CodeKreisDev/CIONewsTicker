@@ -8,6 +8,7 @@ Artikel in the EINGEGANGEN state via the `eingegangen` factory; `bewerte` and
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
@@ -20,6 +21,10 @@ from cio_info_agent.domain.artikel.quelle import Quelle
 from cio_info_agent.domain.artikel.relevanz_score import RelevanzScore
 
 _MAX_ALTER = timedelta(days=3)
+# Security advisories stay important for longer than news.
+_MAX_ALTER_JE_QUELLE = {Quelle.BSI: timedelta(days=7)}
+# Labels with which the sources mark advertising at the start of a title.
+_WERBUNG = re.compile(r"\s*(?:heise-Angebot|Anzeige)\s*:", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -83,7 +88,12 @@ class Artikel:
 
     def ist_veraltet(self) -> bool:
         """Return True if the article was already too old for news when ingested."""
-        return self.eingegangen_am - self.veroeffentlicht_am > _MAX_ALTER
+        max_alter = _MAX_ALTER_JE_QUELLE.get(self.quelle, _MAX_ALTER)
+        return self.eingegangen_am - self.veroeffentlicht_am > max_alter
+
+    def ist_werbung(self) -> bool:
+        """Return True if the source itself labels the article as advertising."""
+        return _WERBUNG.match(self.titel) is not None
 
     def bewerte(self, score: RelevanzScore) -> "Artikel":
         """Record a relevance score, transitioning EINGEGANGEN -> BEWERTET.

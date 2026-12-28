@@ -78,7 +78,9 @@ Feed failures and incomplete scoring are logged and noted in the briefing. If al
 daily message explicitly says so. If synthesis fails, the scheduler sends a
 technical failure notice rather than reporting a successful empty result.
 A delivered link is never sent again. New feed entries published more than
-three days ago are skipped; entries without a date are kept. An article whose
+three days ago (BSI: seven days) are skipped; entries without a date are kept.
+Entries that the source labels as advertising (`heise-Angebot:`, `Anzeige:`)
+are skipped as well. An article whose
 summary fails is replaced by the next one and named with its link.
 
 A stopped host, a Telegram outage lasting all day or missing credentials can

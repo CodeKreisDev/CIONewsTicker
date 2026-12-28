@@ -148,3 +148,11 @@ def test_decimal_out_of_range_or_missing_score_is_rejected(antwort: str) -> None
     llm, _ = adapter(antwort)
     with pytest.raises(LLMAntwortUngueltigError):
         llm.bewerte_relevanz("Titel", "Text")
+
+
+def test_prompts_reject_advertising_and_markdown() -> None:
+    llm, messages = adapter("8")
+    llm.bewerte_relevanz("Titel", "Beschreibung")
+    llm.vertiefe("Titel", "Text")
+    assert "advertising" in messages.calls[0]["system"]
+    assert "ohne Markdown" in messages.calls[1]["system"]

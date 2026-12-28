@@ -47,7 +47,7 @@ class IngestionService:
         self._quellen_feed_urls = quellen_feed_urls
 
     def ingestiere_alle_quellen(self) -> IngestionErgebnis:
-        """Ingest new, recent Artikel from every configured source.
+        """Ingest new, recent Artikel without advertising from every configured source.
 
         A source that cannot be read is recorded in
         `IngestionErgebnis.fehlgeschlagene_quellen` and does not prevent the
@@ -90,7 +90,7 @@ class IngestionService:
                     eingegangen_am=jetzt,
                     beschreibung=eintrag.beschreibung,
                 )
-                if artikel.ist_veraltet():
+                if artikel.ist_veraltet() or artikel.ist_werbung():
                     continue
                 self._repository.speichere(artikel)
                 neue_artikel.append(artikel)

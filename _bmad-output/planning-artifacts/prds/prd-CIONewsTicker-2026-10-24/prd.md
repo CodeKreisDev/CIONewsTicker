@@ -91,8 +91,9 @@ keine harte Vorgabe.
 
 Das System ruft mindestens 1× täglich die RSS-Feeds aller sieben definierten Quellen ab.
 Zusätzlich liest es sie alle zwei Stunden ohne LLM-Aufruf ein, weil einzelne Feeds (BSI)
-nur wenige Stunden abdecken. Neue Einträge, die vor mehr als drei Tagen veröffentlicht
-wurden, werden übersprungen.
+nur wenige Stunden abdecken. Neue Einträge, die vor mehr als drei Tagen (BSI: sieben
+Tagen) veröffentlicht wurden, werden übersprungen, ebenso von der Quelle selbst als
+Werbung gekennzeichnete Einträge („heise-Angebot:“, „Anzeige:“).
 
 **Consequences (testable):**
 - Alle sieben Quellen werden bei jedem Lauf angefragt, unabhängig davon, ob eine Quelle
