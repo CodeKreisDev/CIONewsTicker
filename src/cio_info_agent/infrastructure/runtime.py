@@ -17,8 +17,10 @@ from telegram import Bot
 from telegram.error import BadRequest, ChatMigrated, Forbidden, InvalidToken, NetworkError, RetryAfter
 
 from cio_info_agent.application.services.betroffenheit_service import BetroffenheitService
+from cio_info_agent.application.services.briefing_auswahl import ist_vorrangige_warnung
 from cio_info_agent.application.services.briefing_format import formatiere_briefing
 from cio_info_agent.application.services.briefing_service import BriefingService
+from cio_info_agent.application.services.hohe_warnungen_service import Abgleich, HoheWarnungenService
 from cio_info_agent.application.services.ingestion_service import IngestionErgebnis, IngestionService
 from cio_info_agent.application.services.scoring_service import ScoringService
 from cio_info_agent.application.ports.llm_port import LLMPort
@@ -38,6 +40,7 @@ from cio_info_agent.infrastructure.persistence.sicherung import sichere_einmal_t
 LOG = logging.getLogger(__name__)
 BERLIN = ZoneInfo("Europe/Berlin")
 ZUSTELLUNG_AB_STUNDE = 7
+ZWEITER_VERSUCH = {"hour": 6, "minute": 45}
 # A late briefing is better than a failure notice shortly before it is ready.
 MAX_WARTEZEIT_SEKUNDEN = 30 * 60
 FEHLERNACHRICHT = "Das Briefing konnte heute nicht erstellt werden. Bitte prüfe den Systembetrieb."
@@ -58,6 +61,17 @@ def _sicher_nicht_zugestellt(exc: Exception) -> bool:
     # NetworkError as well, but a read timeout says nothing about delivery.
     return isinstance(exc, NetworkError) and isinstance(
         exc.__cause__, (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+    )
+
+
+def _hinweis_nicht_abgeglichen(anzahl: int) -> str:
+    if anzahl == 1:
+        warnungen = "1 hohe BSI-Warnung konnte"
+    else:
+        warnungen = f"{anzahl} hohe BSI-Warnungen konnten"
+    return (
+        f"Hinweis: {warnungen} nicht mit dem eigenen System abgeglichen werden. "
+        "Das wird nachgeholt."
     )
 
 
@@ -153,12 +167,29 @@ class Runtime:
                 return
 
             llm = self.erstelle_llm()
-            scoring = ScoringService(llm, artikel).bewerte_und_filtere_alle()
+            scan = self._erstelle_scan(llm)
+            abgleich = HoheWarnungenService(briefings, scan).gleiche_ab(jetzt) if scan else Abgleich()
+            ausstehend = abgleich.ausstehend
+            scoring = ScoringService(llm, artikel).bewerte_und_filtere_alle(ausser=ausstehend)
             nicht_bewertet = len(scoring.fehlgeschlagene_artikel)
             hinweise = []
             if ausgefallen and not alle_ausgefallen:
                 quellen = "1 Quelle war" if len(ausgefallen) == 1 else f"{len(ausgefallen)} Quellen waren"
                 hinweise.append(f"Hinweis: {quellen} nicht erreichbar.")
+            if ausstehend:
+                LOG.error("%d high-severity advisories were not compared", len(ausstehend))
+                # Only the night run is repeated for this: a lasting failure of the scan
+                # must not leave the whole preparation to the time of delivery.
+                if jetzt.astimezone(BERLIN).hour < ZWEITER_VERSUCH["hour"]:
+                    LOG.error("The preparation will be repeated for them")
+                    return
+                hinweise.append(_hinweis_nicht_abgeglichen(len(ausstehend)))
+            if abgleich.llm_ausgefallen and not (
+                alle_ausgefallen or nicht_bewertet or scoring.verworfene_artikel
+                or briefings.kandidaten()
+            ):
+                # "Nothing relevant" would be a false statement without any answer.
+                raise RuntimeError("The LLM is unavailable and there is no other article.")
             if nicht_bewertet:
                 LOG.error("Scoring failed for %d articles", nicht_bewertet)
                 if scoring.llm_ausgefallen and not letzter_versuch:
@@ -169,15 +200,16 @@ class Runtime:
                     scoring.verworfene_artikel or alle_ausgefallen
                 )
                 kandidaten = briefings.kandidaten()
-                nur_warnungen = all(a.ist_kritische_warnung() for a in kandidaten)
-                # Critical warnings need no LLM; the last attempt delivers them anyway.
+                abgeglichen = briefings.abgeglichene_kandidaten()
+                nur_warnungen = all(ist_vorrangige_warnung(a, abgeglichen) for a in kandidaten)
+                # These warnings need no LLM; the last attempt delivers them anyway.
                 if kein_ergebnis and nur_warnungen and not (kandidaten and letzter_versuch):
                     raise RuntimeError("Scoring failed and there is no relevant article.")
                 artikel_text = (
                     "1 Artikel konnte" if nicht_bewertet == 1 else f"{nicht_bewertet} Artikel konnten"
                 )
                 hinweise.append(f"Hinweis: {artikel_text} nicht bewertet werden.")
-            if not BriefingService(briefings, llm, self._erstelle_scan(llm)).erstelle(
+            if not BriefingService(briefings, llm, scan).erstelle(
                 datum, alle_ausgefallen, " ".join(hinweise), letzter_versuch,
                 nachrichten_unvollstaendig=nicht_bewertet > 0,
             ):
@@ -335,8 +367,8 @@ class Runtime:
         cron = {"max_instances": 1, "coalesce": True, "misfire_grace_time": 3 * 3600}
         scheduler.add_job(self.vorbereiten, "cron", hour=4, minute=0, id="ingestion", **cron)
         scheduler.add_job(
-            self.vorbereiten, "cron", day_of_week="mon-fri", hour=6, minute=45,
-            id="ingestion_retry", **cron,
+            self.vorbereiten, "cron", day_of_week="mon-fri", id="ingestion_retry",
+            **ZWEITER_VERSUCH, **cron,
         )
         scheduler.add_job(
             self.feeds_abrufen, "cron", hour="1-23/2", minute=30, id="feed_abruf", **cron,

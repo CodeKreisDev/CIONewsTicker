@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, timezone
 
 from cio_info_agent.application.services.briefing_service import BriefingEintrag
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 from cio_info_agent.domain.artikel.artikel_status import ArtikelStatus
+from cio_info_agent.domain.artikel.quelle import Quelle
 from cio_info_agent.domain.betroffenheit.betroffenheit import Betroffenheit, BetroffenheitStufe
 from cio_info_agent.domain.briefing.briefing import Briefing, BriefingPosition, Kategorie
 from cio_info_agent.infrastructure.persistence.artikel_repository import ArtikelRepository
@@ -50,6 +51,11 @@ class BriefingRepository:
                 text TEXT NOT NULL,
                 PRIMARY KEY (datum, artikel_id)
             );
+            CREATE TABLE IF NOT EXISTS artikel_betroffenheit (
+                artikel_id TEXT PRIMARY KEY REFERENCES artikel(id),
+                stufe TEXT NOT NULL,
+                text TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS idx_artikel_status ON artikel(status);
             """
         )
@@ -61,6 +67,50 @@ class BriefingRepository:
 
     def kandidaten(self) -> list[Artikel]:
         return self._artikel.lies_alle_mit_status(ArtikelStatus.BEWERTET)
+
+    def abgeglichene_kandidaten(self) -> dict[ArtikelId, Betroffenheit]:
+        """Return the stored scan results of the candidates that have one."""
+        return _zu_betroffenheit(self._connection.execute(
+            "SELECT b.artikel_id, b.stufe, b.text FROM artikel_betroffenheit b "
+            "JOIN artikel a ON a.id = b.artikel_id WHERE a.status = ?",
+            (ArtikelStatus.BEWERTET.value,),
+        ))
+
+    def nicht_abgeglichene_warnungen(self, aussortierte_seit: datetime) -> list[Artikel]:
+        """Return the unreported BSI advisories without a stored result.
+
+        Those already discarded or not selected only count if received since then.
+        A briefing also reports the articles that its text names with their link.
+        """
+        zeilen = self._connection.execute(
+            "SELECT id FROM artikel a WHERE quelle = ? "
+            "AND (status IN (?, ?) OR status IN (?, ?) AND eingegangen_am >= ?) "
+            "AND id NOT IN (SELECT artikel_id FROM artikel_betroffenheit) "
+            "AND NOT EXISTS (SELECT 1 FROM briefing b WHERE b.status IN ('versendet', 'versand_laeuft') "
+            "AND instr(b.leertext || char(10), ': ' || a.link || char(10)) > 0) "
+            "ORDER BY eingegangen_am, id",
+            (Quelle.BSI.value, ArtikelStatus.EINGEGANGEN.value, ArtikelStatus.BEWERTET.value,
+             ArtikelStatus.VERWORFEN.value, ArtikelStatus.QUALIFIZIERT_NICHT_AUSGEWAEHLT.value,
+             aussortierte_seit.astimezone(timezone.utc).isoformat()),
+        ).fetchall()
+        return [self._artikel.lies(ArtikelId(artikel_id)) for (artikel_id,) in zeilen]
+
+    def speichere_abgleich(self, artikel: Artikel, ergebnis: Betroffenheit) -> None:
+        """Store the result together with the state of the article."""
+        with self._connection:
+            self._connection.execute(
+                "INSERT INTO artikel_betroffenheit VALUES (?, ?, ?)",
+                (artikel.id.wert, ergebnis.stufe.value, ergebnis.text),
+            )
+            self._connection.execute(
+                "UPDATE artikel SET status = ?, relevanz_score = ? WHERE id = ?",
+                (artikel.status.value,
+                 artikel.relevanz_score.wert if artikel.relevanz_score else None, artikel.id.wert),
+            )
+
+    def stelle_zurueck(self, artikel: Artikel) -> None:
+        """Store that the article is open again."""
+        self._artikel.aktualisiere(artikel)
 
     def erstelle(
         self, datum: date, eintraege: list[BriefingEintrag],
@@ -159,7 +209,7 @@ class BriefingRepository:
         return row[0], row[1], result
 
     def warnungen(self, datum: date) -> list[Artikel]:
-        """Return the critical warnings of that day's briefing in their order."""
+        """Return the priority warnings of that day's briefing in their order."""
         zeilen = self._connection.execute(
             "SELECT artikel_id FROM briefing_warnung WHERE datum = ? ORDER BY position",
             (datum.isoformat(),),
@@ -171,13 +221,10 @@ class BriefingRepository:
 
     def betroffenheit(self, datum: date) -> dict[ArtikelId, Betroffenheit]:
         """Return the scan results of that day's briefing; empty if no scan is configured."""
-        return {
-            ArtikelId(artikel_id): Betroffenheit(BetroffenheitStufe(stufe), text)
-            for artikel_id, stufe, text in self._connection.execute(
-                "SELECT artikel_id, stufe, text FROM briefing_betroffenheit WHERE datum = ?",
-                (datum.isoformat(),),
-            )
-        }
+        return _zu_betroffenheit(self._connection.execute(
+            "SELECT artikel_id, stufe, text FROM briefing_betroffenheit WHERE datum = ?",
+            (datum.isoformat(),),
+        ))
 
     def beanspruche(self, datum: date) -> bool:
         with self._connection:
@@ -220,6 +267,13 @@ class BriefingRepository:
         if briefing is None or not _gilt_als_versendet(briefing[0]):
             return []
         return self.warnungen(datum)
+
+
+def _zu_betroffenheit(zeilen: Iterable[tuple[str, str, str]]) -> dict[ArtikelId, Betroffenheit]:
+    return {
+        ArtikelId(artikel_id): Betroffenheit(BetroffenheitStufe(stufe), text)
+        for artikel_id, stufe, text in zeilen
+    }
 
 
 def _gilt_als_versendet(status: str) -> bool:

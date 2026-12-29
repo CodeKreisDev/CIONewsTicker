@@ -102,7 +102,16 @@ images are not examined, so news about Linux distributions usually give no match
 | ⚠️ prüfen | The product or a client for it is used, but the version is unclear or not in the stated range. |
 | 🔎 erwähnt | The product only occurs in the source code. |
 | ✅ kein Treffer | Nothing found. This is no proof that the repository is unaffected. |
-| ❔ nicht geprüft | The repository or the LLM was not available. |
+| ❔ nicht geprüft | The repository, the LLM or the BSI product details were not available. |
+
+BSI advisories rated `[hoch]` are compared before the selection, each one once. Those marked
+🛑 or ⚠️ are always reported, in their own block with title and link and in addition to the up
+to five articles, even if the LLM scored them as irrelevant. A mere mention (🔎) is not enough.
+If the comparison fails at 04:00, the preparation is repeated at 06:45. If it fails again, the
+briefing says for how many advisories; they are neither scored nor shown until a later
+comparison succeeds. When the scan is set up, it also covers advisories of the last seven days
+that were not reported. Results are kept: after a change of `SCAN_REPO_URL`, advisories that
+were already compared are not compared with the new repository.
 
 The LLM only reads the public article and names the affected products. The comparison runs on
 this computer; nothing about the repository is sent to the LLM. The results are part of the
@@ -126,7 +135,7 @@ All times are Europe/Berlin; public holidays are not excluded.
 |------|--------------|
 | every odd hour at :30, daily | Feeds are read and stored, without any LLM call. Some feeds only cover a few hours. |
 | 04:00 | Feeds are read, new articles are scored and the briefing is prepared (Monday–Friday). |
-| 06:45, Monday–Friday | Second attempt if 04:00 stored no briefing, for example because all feeds or the LLM were down. |
+| 06:45, Monday–Friday | Second attempt if 04:00 stored no briefing, for example because all feeds, the LLM or the repository scan were down. |
 | 07:00, Monday–Friday | Delivery. If no briefing exists yet, it is prepared first; if that fails, a technical failure notice is sent instead. |
 | every 5 minutes until 23:55 | Delivery is repeated only if Telegram certainly did not accept the message. Otherwise nothing happens. |
 
@@ -145,8 +154,8 @@ Deep Dive on them returns an explanation and the link.
 
 SQLite is used in WAL mode.
 Feed failures and incomplete scoring are logged and noted in the briefing. If all feeds fail, the
-daily message explicitly says so. If synthesis fails and there is no critical
-BSI warning, the scheduler sends a technical failure notice rather than
+daily message explicitly says so. If synthesis fails and there is neither a critical
+BSI warning nor a high one that concerns the scanned repository, the scheduler sends a technical failure notice rather than
 reporting a successful empty result.
 A delivered link is never sent again. New feed entries published more than
 three days ago (BSI: seven days) are skipped; entries without a date are kept.
@@ -160,7 +169,10 @@ severity stated by the BSI. Other sources do not state one. Hints come last.
 BSI advisories rated `[kritisch]` are listed with title and link in their own
 block above the news, in addition to the up to five articles. They need no LLM
 call and are therefore delivered even if the LLM is down. Warnings that do not
-fit into the message are counted and come first in the next briefings.
+fit into the message are counted and come first in the next briefings, critical
+ones before high ones.
+Advisories rated `[hoch]` that concern the [scanned repository](#repository-scan) get
+a second block of the same kind.
 Advisories rated `[mittel]` or `[niedrig]` are discarded without an LLM call. All
 others only fill article slots that other relevant news leave free, because the
 BSI can publish hundreds of them on one day.

@@ -9,6 +9,7 @@ further in the pipeline.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from cio_info_agent.application.ports.artikel_repository_port import ArtikelRepositoryPort
@@ -18,6 +19,7 @@ from cio_info_agent.application.ports.llm_port import (
     LLMPort,
 )
 from cio_info_agent.domain.artikel.artikel import Artikel
+from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 from cio_info_agent.domain.artikel.artikel_status import ArtikelStatus
 from cio_info_agent.domain.artikel.exception.ungueltiger_relevanz_score_error import (
     UngueltigerRelevanzScoreError,
@@ -50,7 +52,7 @@ class ScoringService:
         self._llm_port = llm_port
         self._repository = repository
 
-    def bewerte_und_filtere_alle(self) -> ScoringErgebnis:
+    def bewerte_und_filtere_alle(self, ausser: Collection[ArtikelId] = ()) -> ScoringErgebnis:
         """Score and filter every Artikel currently in the EINGEGANGEN state.
 
         A failed scoring attempt (unreachable LLM or an unparseable
@@ -59,6 +61,7 @@ class ScoringService:
         being scored (FR3, FR4). Only a lasting outage ends the run early; the
         remaining Artikel are then reported as failed, too. Critical BSI
         warnings are always relevant and minor ones never; neither needs the LLM.
+        The articles named in `ausser` stay EINGEGANGEN and are not part of the result.
         """
         bewertete_artikel: list[Artikel] = []
         verworfene_artikel: list[Artikel] = []
@@ -66,6 +69,8 @@ class ScoringService:
 
         eingegangene_artikel: list[Artikel] = []
         for artikel in self._repository.lies_alle_mit_status(ArtikelStatus.EINGEGANGEN):
+            if artikel.id in ausser:
+                continue
             if artikel.ist_kritische_warnung():
                 warnung = artikel.bewerte(RelevanzScore.hoechster())
                 self._repository.aktualisiere(warnung)

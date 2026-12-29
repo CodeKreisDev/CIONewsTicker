@@ -19,7 +19,7 @@ Architektur-Spine in umsetzbare Epics und User Stories.
 - FR2: Ein bereits gemeldeter Link wird nie erneut gemeldet.
 - FR3: Das System bewertet jeden abgerufenen Artikel auf einer Skala von 1–10 hinsichtlich seiner Relevanz für die Ziel-Persona.
 - FR4: Artikel mit einem Relevanz-Score unter 7 werden automatisch verworfen und erscheinen nicht im Briefing.
-- FR5: Das System fasst die Top-Artikel (max. 5) in einem Markdown-Briefing zusammen, kategorisiert in „Real Estate & ESG" und „Enterprise IT & Cyber". Kritische BSI-Warnungen stehen zusätzlich mit Titel und Link in einem eigenen Block.
+- FR5: Das System fasst die Top-Artikel (max. 5) in einem Markdown-Briefing zusammen, kategorisiert in „Real Estate & ESG" und „Enterprise IT & Cyber". Kritische BSI-Warnungen und hohe zum eigenen System stehen zusätzlich mit Titel und Link in eigenen Blöcken.
 - FR6: Das System stellt das Briefing werktags (Montag–Freitag) um 07:00 Uhr per Telegram an die whitelistete Chat-ID zu.
 - FR7: Erreicht an einem Tag kein Artikel den Schwellenwert, oder schlagen alle Feeds fehl, sendet das System eine explizite „Kein relevantes Briefing heute"-Nachricht statt gar keine Nachricht zu senden.
 - FR8: Der CIO kann per Chat-Befehl „Deep Dive [Link/Thema]" eine detaillierte Zusammenfassung eines Artikels aus dem aktuellen Tages-Briefing anfordern (per Link oder Referenz).
@@ -167,6 +167,10 @@ damit ich in unter 2 Minuten weiß, was heute zählt.
 **Given** neue BSI-Meldungen mit der Stufe „[kritisch]"
 **When** das Briefing erstellt wird
 **Then** stehen sie mit Titel und Link in einem eigenen Block, zusätzlich zu den bis zu 5 Artikeln und auch bei einem LLM-Ausfall (FR5)
+
+**Given** eine BSI-Meldung mit der Stufe „[hoch]", deren Abgleich mit dem konfigurierten Repository „betroffen" oder „prüfen" ergibt
+**When** das Briefing erstellt wird
+**Then** steht sie unabhängig von der Bewertung durch das LLM in einem eigenen Block, zusätzlich zu den bis zu 5 Artikeln (FR5)
 
 **Given** ein fertiges Briefing
 **When** es 07:00 Uhr an einem Werktag ist

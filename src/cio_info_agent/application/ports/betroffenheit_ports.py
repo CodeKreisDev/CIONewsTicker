@@ -12,6 +12,10 @@ class BestandNichtLesbarError(RuntimeError):
     """Raised when the repository could not be loaded or holds no known manifest."""
 
 
+class ProduktdetailsNichtLesbarError(RuntimeError):
+    """Raised when published details probably exist but cannot be loaded right now."""
+
+
 @dataclass(frozen=True)
 class Produkt:
     """A product that an article reports a problem for, as extracted by the LLM.
@@ -72,5 +76,9 @@ class RepositoryQuellePort(Protocol):
 
 class ProduktdetailsPort(Protocol):
     def lies(self, artikel: Artikel) -> str:
-        """Return published details about affected products, or an empty text."""
+        """Return published details about affected products; empty if there are none.
+
+        Raises:
+            ProduktdetailsNichtLesbarError: if a later attempt may succeed.
+        """
         ...
