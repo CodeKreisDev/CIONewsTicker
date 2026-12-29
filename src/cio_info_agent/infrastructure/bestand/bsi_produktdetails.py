@@ -7,6 +7,7 @@ import re
 
 import httpx
 
+from cio_info_agent.application.ports.betroffenheit_ports import ProduktdetailsNichtLesbarError
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.quelle import Quelle
 
@@ -15,6 +16,7 @@ _KENNUNG = re.compile(r"[?&]name=WID-SEC-(\d{4})-(\d{1,6})(?:&|$)", re.IGNORECAS
 _TIMEOUT_SEKUNDEN = 10
 _MAX_BYTES = 5_000_000
 _MAX_ZEILEN = 40
+_ZU_VIELE_ANFRAGEN = 429
 
 
 class BsiProduktdetails:
@@ -28,6 +30,11 @@ class BsiProduktdetails:
         )
         try:
             antwort = httpx.get(url, timeout=_TIMEOUT_SEKUNDEN)
+        except httpx.HTTPError as exc:
+            raise ProduktdetailsNichtLesbarError(type(exc).__name__) from exc
+        if antwort.is_server_error or antwort.status_code == _ZU_VIELE_ANFRAGEN:
+            raise ProduktdetailsNichtLesbarError(f"HTTP {antwort.status_code}")
+        try:
             antwort.raise_for_status()
             if len(antwort.content) > _MAX_BYTES:
                 return ""

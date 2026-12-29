@@ -27,6 +27,10 @@ _SYMBOL_JE_STUFE = {
     Kritikalitaet.MITTEL: "🟡",
     Kritikalitaet.NIEDRIG: "🟢",
 }
+_UEBERSCHRIFT_JE_WARNSTUFE = {
+    Kritikalitaet.KRITISCH: "Kritische BSI-Warnungen",
+    Kritikalitaet.HOCH: "Hohe BSI-Warnungen zum eigenen System",
+}
 _SYMBOL_JE_BETROFFENHEIT = {
     BetroffenheitStufe.BETROFFEN: "🛑",
     BetroffenheitStufe.ZU_PRUEFEN: "⚠️",
@@ -67,7 +71,7 @@ def nachrichtentitel(titel: str) -> str:
 
 
 def warnungstitel(titel: str) -> str:
-    """Return the title of a critical warning as shown under its own heading."""
+    """Return the title of a warning as shown under its own heading."""
     return begrenze_utf16(ohne_kritikalitaet(titel), 100)
 
 
@@ -130,13 +134,12 @@ def formatiere_briefing(
     betroffenheit = betroffenheit or {}
     tag = f"{_WOCHENTAGE[datum.weekday()]}, {datum:%d.%m.%Y}"
     bloecke = [f"📰 *Dein CIO\\-Briefing*\n{_escape(tag)}"]
-    if warnungen:
-        bloecke.append("\n".join([
-            "🚨 *Kritische BSI\\-Warnungen*",
+    for stufe, ueberschrift in _UEBERSCHRIFT_JE_WARNSTUFE.items():
+        passende = [_warnung(a, betroffenheit.get(a.id)) for a in warnungen if a.kritikalitaet == stufe]
+        if passende:
             # By rule, all of them have the highest score.
-            _bewertung(RelevanzScore.hoechster(), Kritikalitaet.KRITISCH),
-            *(_warnung(a, betroffenheit.get(a.id)) for a in warnungen),
-        ]))
+            bewertung = _bewertung(RelevanzScore.hoechster(), stufe)
+            bloecke.append("\n".join([f"🚨 *{_escape(ueberschrift)}*", bewertung, *passende]))
     for kategorie in Kategorie:
         passende = [
             _nachricht(i, e, betroffenheit.get(e.artikel.id))

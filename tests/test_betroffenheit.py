@@ -12,11 +12,12 @@ import httpx
 import pytest
 
 from cio_info_agent.application.ports.betroffenheit_ports import (
-    Bestand, BestandNichtLesbarError, Bestandteil, Produkt,
+    Bestand, BestandNichtLesbarError, Bestandteil, Produkt, ProduktdetailsNichtLesbarError,
 )
 from cio_info_agent.application.ports.llm_port import (
     LLMAntwortUngueltigError, LLMNichtErreichbarError,
 )
+from cio_info_agent.application.services import betroffenheit_service as betroffenheit_modul
 from cio_info_agent.application.services.betroffenheit_service import BetroffenheitService
 from cio_info_agent.application.services.briefing_format import formatiere_briefing, sichtbare_laenge
 from cio_info_agent.application.services.briefing_service import BriefingService
@@ -34,6 +35,7 @@ from cio_info_agent.infrastructure.llm.llm_common import LLMAdapterBase
 from cio_info_agent.infrastructure.persistence.artikel_repository import ArtikelRepository
 from cio_info_agent.infrastructure.persistence.briefing_repository import BriefingRepository
 from cio_info_agent.infrastructure.persistence.connection import create_connection
+from cio_info_agent.infrastructure.runtime import _hinweis_nicht_abgeglichen
 
 NOW = datetime(2026, 11, 30, 3, tzinfo=timezone.utc)
 MONTAG = date(2026, 11, 30)
@@ -185,7 +187,7 @@ def test_long_answers_of_the_llm_are_shortened() -> None:
 def test_the_llm_never_learns_the_components() -> None:
     llm = LLM([Produkt("Beispiel", npm=("beispiel",))])
     BetroffenheitService(Repository(), llm, Details()).pruefe([_artikel("A"), _artikel("B")])
-    assert llm.eingaben == [("A", "", "Details"), ("B", "", "Details")]
+    assert sorted(llm.eingaben) == [("A", "", "Details"), ("B", "", "Details")]
 
 
 def test_unreadable_repository_is_never_an_all_clear() -> None:
@@ -210,16 +212,47 @@ def test_unexpected_error_costs_one_article_and_never_the_briefing() -> None:
 
 
 def test_failed_answers_only_affect_their_article_and_an_outage_ends_the_scan() -> None:
-    artikel = [_artikel(str(i)) for i in range(9)]
-    antworten = {str(i): LLMNichtErreichbarError("x") for i in range(9)}
+    artikel = [_artikel(str(i)) for i in range(30)]
+    antworten = {str(i): LLMNichtErreichbarError("x") for i in range(30)}
     antworten |= {"0": LLMAntwortUngueltigError("x"), "1": []}
     llm, repository = LLM(antworten), Repository()
     ergebnis = BetroffenheitService(repository, llm, Details()).pruefe(artikel)
     assert [ergebnis[a.id].stufe.value for a in artikel] == [
-        "nicht_geprueft", "kein_treffer", *["nicht_geprueft"] * 7,
+        "nicht_geprueft", "kein_treffer", *["nicht_geprueft"] * 28,
     ]
-    assert len(llm.eingaben) == 7
+    # Requests run in groups of five; the tenth failure in a row is in the third group.
+    assert len(llm.eingaben) == 15
     assert not repository.offen
+
+
+def test_short_overload_does_not_end_the_scan() -> None:
+    artikel = [_artikel(str(i)) for i in range(12)]
+    llm = LLM({str(i): LLMNichtErreichbarError("x") if i < 5 else [] for i in range(12)})
+    ergebnisse = dict(BetroffenheitService(Repository(), llm, Details()).pruefe_einzeln(artikel))
+    assert [a.titel for a in ergebnisse] == [str(i) for i in range(5, 12)]
+
+
+def test_scan_stops_in_time_and_keeps_its_results(monkeypatch) -> None:
+    uhr = iter(range(0, 6000, 400))
+    monkeypatch.setattr(betroffenheit_modul, "monotonic", lambda: next(uhr))
+    llm = LLM([])
+    artikel = [_artikel(str(i)) for i in range(30)]
+    ergebnisse = list(BetroffenheitService(Repository(), llm, Details()).pruefe_einzeln(artikel))
+    assert len(ergebnisse) == len(llm.eingaben) == 5
+
+
+@pytest.mark.parametrize(("produkt", "stufe"), [
+    (Produkt("Beispiel", npm=("beispiel",)), "zu_pruefen"),
+    (Produkt("Wolkendienst"), "nicht_geprueft"), (Produkt("Fremdes"), "nicht_geprueft"),
+])
+def test_without_the_published_details_only_a_match_counts(produkt, stufe) -> None:
+    class Gestoert(Details):
+        def lies(self, artikel) -> str:
+            raise ProduktdetailsNichtLesbarError("x")
+
+    artikel = _artikel("A")
+    ergebnis = BetroffenheitService(Repository(), LLM([produkt]), Gestoert()).pruefe([artikel])
+    assert ergebnis[artikel.id].stufe.value == stufe
 
 
 # --- Reading a real Git repository ---
@@ -435,6 +468,21 @@ def test_missing_details_do_not_stop_the_scan(monkeypatch, antwort) -> None:
     assert BsiProduktdetails().lies(_bsi("https://x.example/?name=WID-SEC-2026-1")) == ""
 
 
+@pytest.mark.parametrize("antwort", [
+    httpx.Response(503), httpx.Response(429), httpx.ConnectTimeout("x"), httpx.ReadError("x"),
+])
+def test_passing_failure_is_not_taken_for_missing_details(monkeypatch, antwort) -> None:
+    def get(url, timeout):
+        if isinstance(antwort, Exception):
+            raise antwort
+        antwort.request = httpx.Request("GET", url)
+        return antwort
+
+    monkeypatch.setattr(bsi_produktdetails.httpx, "get", get)
+    with pytest.raises(ProduktdetailsNichtLesbarError):
+        BsiProduktdetails().lies(_bsi("https://x.example/?name=WID-SEC-2026-1"))
+
+
 # --- Answer of the LLM ---
 
 
@@ -526,7 +574,8 @@ def test_longest_possible_message_without_warnings_fits(tmp_path) -> None:
         ).bewerte(RelevanzScore(10)))
     llm = LangesLLM([Produkt("Beispiel", npm=("beispiel",), bereiche=("<5.0.5 " + "x" * 200,))])
     BriefingService(repo, llm, BetroffenheitService(Repository(), llm, Details())).erstelle(
-        MONTAG, True, "Hinweis: 1000 Artikel konnten nicht bewertet werden.",
+        MONTAG, True,
+        f"{_hinweis_nicht_abgeglichen(1000)} Hinweis: 1000 Artikel konnten nicht bewertet werden.",
     )
     _, text, eintraege = repo.lade(MONTAG)
     assert len(eintraege) == 5 and "weitere" in text

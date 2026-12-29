@@ -72,6 +72,9 @@ Mehrbenutzer-Erweiterung ist kein Ziel dieses PRDs.
   zugestellt per Telegram.
 - **Kritische BSI-Warnung** — ein Artikel der Quelle BSI, dessen Titel die Stufe
   „[kritisch]“ trägt; erscheint im eigenen BSI-Block des Briefings.
+- **Hohe BSI-Warnung zum eigenen System** — ein Artikel der Quelle BSI mit der Stufe
+  „[hoch]“, dessen Abgleich mit dem konfigurierten Repository „betroffen“ oder „prüfen“
+  ergab; erscheint in einem eigenen Block des Briefings.
 - **Kategorie** — „Real Estate & ESG" oder „Enterprise IT & Cyber"; jedem Artikel im
   Briefing eindeutig zugeordnet.
 - **Deep Dive** — der interaktive Chat-Befehl, der eine vertiefte Zusammenfassung einer
@@ -129,7 +132,8 @@ seiner Relevanz für die Ziel-Persona.
 **Consequences (testable):**
 - Jeder Artikel erhält genau einen Relevanz-Score vor der Filterung. Kritische
   BSI-Warnungen erhalten ohne LLM-Aufruf den Score 10, BSI-Meldungen der Stufen
-  „mittel“ und „niedrig“ den Score 1.
+  „mittel“ und „niedrig“ den Score 1. Hohe BSI-Warnungen zum eigenen System erhalten
+  ebenfalls den Score 10.
 - Die Bewertungskriterien berücksichtigen die in §2.1 genannten Themenfelder
   (Enterprise-IT, Immobilien-Assets, ESG, PropTech, Security).
 
@@ -165,6 +169,13 @@ kategorisiert in „Real Estate & ESG" und „Enterprise IT & Cyber".
 - Kritische BSI-Warnungen stehen mit Titel und Link in einem eigenen Block vor den
   Nachrichten. Sie zählen nicht zu den höchstens 5 Artikeln und erscheinen auch bei
   einem LLM-Ausfall.
+- Ist ein Repository konfiguriert, wird jede BSI-Meldung der Stufe „hoch“ vor der Auswahl
+  damit abgeglichen. Ergibt der Abgleich „betroffen“ oder „prüfen“, steht sie immer im
+  Briefing: in einem eigenen Block, zusätzlich zu den höchstens 5 Artikeln und unabhängig
+  von der Bewertung durch das LLM. Eine bloße Erwähnung im Code reicht nicht.
+- Konnten hohe BSI-Meldungen nicht abgeglichen werden, nennt das Briefing die Anzahl. Sie
+  werden bis zu einem erfolgreichen Abgleich weder bewertet noch angezeigt, gehen also
+  nicht verloren.
 - Passen nicht alle Warnungen in die Nachricht, nennt das Briefing die Anzahl der
   übrigen; diese folgen als Erste in den nächsten Briefings.
 - BSI-Meldungen der Stufen „mittel“ und „niedrig“ erscheinen nie im Briefing. Übrige
@@ -192,7 +203,7 @@ keine Nachricht zu senden.
   explizite Leer-Nachricht — niemals Stille.
 - Die Leer-Nachricht unterscheidet sich erkennbar von einem Systemausfall (z. B. durch
   klaren Hinweistext), damit der CIO nicht fälschlich einen Fehler vermutet.
-- Gibt es nur kritische BSI-Warnungen, enthält die Nachricht den BSI-Block und den
+- Gibt es nur kritische BSI-Warnungen oder hohe zum eigenen System, enthält die Nachricht deren Block und den
   Hinweis, dass es keine weiteren relevanten Nachrichten gibt. Konnten Nachrichten nicht
   bewertet werden, sagt die Nachricht stattdessen genau das.
 

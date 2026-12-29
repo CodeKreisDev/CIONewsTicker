@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
 
 from cio_info_agent.application.ports.betroffenheit_ports import (
     Bestand,
     Bestandteil,
     BestandNichtLesbarError,
+    ProduktdetailsNichtLesbarError,
     ProduktdetailsPort,
     Produkt,
     RepositoryBestandPort,
@@ -25,7 +28,6 @@ from cio_info_agent.application.ports.llm_port import (
     LLMPort,
 )
 from cio_info_agent.application.services.briefing_format import begrenze_utf16
-from cio_info_agent.application.services.scoring_service import MAX_AUSFAELLE_IN_FOLGE
 from cio_info_agent.domain.artikel.artikel import Artikel
 from cio_info_agent.domain.artikel.artikel_id import ArtikelId
 from cio_info_agent.domain.betroffenheit.betroffenheit import (
@@ -37,6 +39,12 @@ from cio_info_agent.domain.betroffenheit.betroffenheit import (
 
 LOG = logging.getLogger(__name__)
 _MAX_ZEICHEN = 140
+# On some days a hundred advisories are compared; one after the other takes minutes.
+_GLEICHZEITIGE_ANFRAGEN = 5
+# Two groups: a short overload hits all simultaneous requests and is no outage.
+_MAX_AUSFAELLE_IN_FOLGE = 2 * _GLEICHZEITIGE_ANFRAGEN
+# The delivery waits for the preparation, so the scan must not take all the time.
+_MAX_DAUER_SEKUNDEN = 10 * 60
 # "@1.2.3" of a package or action, ":1.2" or "@sha256:..." of an image.
 _VERSIONSANGABE = re.compile(r"(?<=.)[@:].*$")
 
@@ -51,39 +59,85 @@ class BetroffenheitService:
 
     def pruefe(self, artikel: Sequence[Artikel]) -> dict[ArtikelId, Betroffenheit]:
         """Return one result per article; no failure may prevent the briefing."""
-        ergebnisse = {
-            a.id: Betroffenheit(
-                BetroffenheitStufe.NICHT_GEPRUEFT, f"{self._quelle.name}: nicht geprüft",
-            ) for a in artikel
-        }
-        if not artikel:
-            return ergebnisse
+        nicht_geprueft = Betroffenheit(
+            BetroffenheitStufe.NICHT_GEPRUEFT, f"{self._quelle.name}: nicht geprüft",
+        )
+        ergebnisse = {a.id: nicht_geprueft for a in artikel}
         try:
-            with self._quelle as repository:
+            for a, ergebnis in self.pruefe_einzeln(artikel):
+                ergebnisse[a.id] = ergebnis
+        except LLMNichtErreichbarError:
+            LOG.error("No article was scanned, because the LLM is unreachable")
+        return ergebnisse
+
+    def pruefe_einzeln(
+        self, artikel: Sequence[Artikel],
+    ) -> Iterator[tuple[Artikel, Betroffenheit]]:
+        """Yield the result of every article that could be compared, as soon as it is known.
+
+        Articles without a result are left out.
+
+        Raises:
+            LLMNichtErreichbarError: at the end, if the LLM answered no request at all.
+        """
+        if not artikel:
+            return
+        ende = monotonic() + _MAX_DAUER_SEKUNDEN
+        try:
+            with (
+                self._quelle as repository,
+                ThreadPoolExecutor(_GLEICHZEITIGE_ANFRAGEN) as anfragen,
+            ):
                 bestand = repository.bestand()
                 ausfaelle_in_folge = 0
-                for a in artikel:
-                    if ausfaelle_in_folge == MAX_AUSFAELLE_IN_FOLGE:
+                llm_hat_geantwortet = False
+                for start in range(0, len(artikel), _GLEICHZEITIGE_ANFRAGEN):
+                    if ausfaelle_in_folge >= _MAX_AUSFAELLE_IN_FOLGE:
                         LOG.error("LLM is unavailable; the repository scan stopped early")
                         break
-                    try:
-                        produkte = self._llm.nenne_betroffene_produkte(
-                            a.titel, a.beschreibung, self._details.lies(a),
-                        )
-                        ergebnisse[a.id] = self._vergleiche(produkte, bestand, repository)
-                    except (LLMNichtErreichbarError, LLMAntwortUngueltigError) as fehler:
-                        LOG.warning("Article not scanned: %s", type(fehler).__name__)
-                        nicht_erreichbar = isinstance(fehler, LLMNichtErreichbarError)
-                        ausfaelle_in_folge = ausfaelle_in_folge + 1 if nicht_erreichbar else 0
-                        continue
-                    except Exception:
-                        LOG.exception("Article not scanned because of an unexpected error")
-                    ausfaelle_in_folge = 0
+                    if monotonic() > ende:
+                        LOG.error("The repository scan takes too long and stopped early")
+                        break
+                    gruppe = artikel[start:start + _GLEICHZEITIGE_ANFRAGEN]
+                    antworten = [anfragen.submit(self._nenne_produkte, a) for a in gruppe]
+                    for a, antwort in zip(gruppe, antworten, strict=True):
+                        ergebnis = None
+                        try:
+                            produkte, vollstaendig = antwort.result()
+                            ergebnis = self._vergleiche(produkte, bestand, repository)
+                        except LLMNichtErreichbarError:
+                            LOG.warning("Article not scanned: the LLM is unreachable")
+                            ausfaelle_in_folge += 1
+                            continue
+                        except LLMAntwortUngueltigError:
+                            LOG.warning("Article not scanned: unusable answer of the LLM")
+                        except Exception:
+                            LOG.exception("Article not scanned because of an unexpected error")
+                        ausfaelle_in_folge = 0
+                        llm_hat_geantwortet = True
+                        # Without the details, only a match is certain.
+                        if ergebnis and (vollstaendig or ergebnis.nutzt_komponente()):
+                            yield a, ergebnis
+                if not llm_hat_geantwortet:
+                    raise LLMNichtErreichbarError("No answer during the repository scan.")
+        except LLMNichtErreichbarError:
+            raise
         except BestandNichtLesbarError as fehler:
             LOG.error("The repository could not be scanned: %s", fehler)
         except Exception:
             LOG.exception("The repository scan ended with an unexpected error")
-        return ergebnisse
+
+    def _nenne_produkte(self, artikel: Artikel) -> tuple[list[Produkt], bool]:
+        """Return the affected products and whether all published details were available."""
+        try:
+            details, vollstaendig = self._details.lies(artikel), True
+        except ProduktdetailsNichtLesbarError as fehler:
+            LOG.warning("Product details are unavailable: %s", fehler)
+            details, vollstaendig = "", False
+        produkte = self._llm.nenne_betroffene_produkte(
+            artikel.titel, artikel.beschreibung, details,
+        )
+        return produkte, vollstaendig
 
     def _vergleiche(
         self, produkte: Sequence[Produkt], bestand: Bestand, repository: RepositoryBestandPort,

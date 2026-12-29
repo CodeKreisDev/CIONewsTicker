@@ -32,9 +32,10 @@
 - Artikelabruf: nur die erste aufgelöste IP wird versucht, `charset` aus Meta-Tags wird ignoriert, Teaser-`<article>` können den Haupttext verdrängen.
 - Architektur: Zustellablauf und Versandstatus liegen in `infrastructure/runtime.py` statt hinter einem TelegramPort bzw. im Domänenmodell; eigenes Refactoring.
 - Dauerbetrieb: erledigt 2026-12-28 für ein Windows-Notebook (`deploy/windows/dienste.ps1`: Autostart, Neustart nach Absturz, tägliche Sicherung, Alarm über Healthchecks.io). Offen: Betrieb ohne angemeldeten Benutzer bzw. auf einem Server.
-- Repo-Scan: Geprüft werden nur Meldungen, die ins Briefing kommen. Nicht ausgewählte BSI-Meldungen (z. B. „hoch“) werden auch dann nicht gemeldet, wenn das Repo die Komponente nutzt.
+- Repo-Scan: erledigt 2026-12-29, hohe BSI-Meldungen werden vor der Auswahl abgeglichen und bei einem Treffer immer gemeldet. Offen: Nicht ausgewählte Nachrichten anderer Quellen und BSI-Meldungen ohne Stufe werden weiterhin nicht abgeglichen; „mittel“ und „niedrig“ bleiben per Regel außen vor.
 - Repo-Scan: Betriebssystem und Pakete innerhalb von Docker-Images werden nicht ausgewertet; Meldungen zu Linux-Distributionen ergeben daher meist „kein Treffer“.
 - Python-Version: Die Spine nennt 3.15, `pyproject.toml` erlaubt ab 3.12.
 - Komfort: Tippanzeige während des Deep Dives, Bezug auf das Datum der Nachricht, Links ohne Tracking-Parameter erkennen.
-- BSI: Wird eine bekannte Warnung später auf „kritisch“ hochgestuft, wird sie unter demselben Link nicht neu bewertet.
+- BSI: Wird eine bekannte Warnung später auf „kritisch“ oder „hoch“ hochgestuft, wird sie unter demselben Link nicht neu bewertet und nicht mit dem Repository abgeglichen.
+- Repo-Scan: Liefert das LLM zu einer einzelnen hohen Warnung dauerhaft keine auswertbare Antwort, bleibt sie offen und wird jeden Tag im Briefing gezählt; ein Limit pro Artikel fehlt wie beim Scoring.
 - Scoring: Betrifft ein LLM-Ausfall um 04:00 nur die letzten 1 bis 4 Artikel, wird das Briefing trotzdem gespeichert, mit Hinweis auf die unbewerteten Artikel.

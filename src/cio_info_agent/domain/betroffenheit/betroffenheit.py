@@ -38,6 +38,10 @@ class Betroffenheit:
         if not self.text.strip():
             raise ValueError("The result of a scan needs a text.")
 
+    def nutzt_komponente(self) -> bool:
+        """Return True if a component in use may be concerned, not just a mention."""
+        return self.stufe in (BetroffenheitStufe.BETROFFEN, BetroffenheitStufe.ZU_PRUEFEN)
+
 
 def _als_zahlen(version: str) -> tuple[int, ...] | None:
     treffer = _VERSION.match(version.strip())

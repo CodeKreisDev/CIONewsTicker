@@ -105,6 +105,10 @@ class Artikel:
         """Return True for a security advisory that the BSI rates as critical."""
         return self.kritikalitaet == Kritikalitaet.KRITISCH
 
+    def ist_hohe_warnung(self) -> bool:
+        """Return True for a security advisory that the BSI rates as high."""
+        return self.kritikalitaet == Kritikalitaet.HOCH
+
     def ist_geringfuegige_warnung(self) -> bool:
         """Return True for a security advisory that the BSI rates as medium or low."""
         return self.kritikalitaet in (Kritikalitaet.MITTEL, Kritikalitaet.NIEDRIG)
@@ -142,6 +146,31 @@ class Artikel:
             )
         return replace(self, status=ArtikelStatus.VERWORFEN)
 
+    def vorrangig_einstufen(self) -> "Artikel":
+        """Make a high-severity advisory that concerns the own system a candidate.
+
+        Like a critical one it then has the highest score. This also applies if it
+        was discarded or not selected before.
+
+        Raises:
+            UngueltigerZustandsuebergangError: if this Artikel is no high-severity
+                advisory or was already reported in a briefing.
+        """
+        self._pruefe_offene_hohe_warnung()
+        return replace(
+            self, status=ArtikelStatus.BEWERTET, relevanz_score=RelevanzScore.hoechster(),
+        )
+
+    def zurueckstellen(self) -> "Artikel":
+        """Treat a high-severity advisory as new until it is known whom it concerns.
+
+        Raises:
+            UngueltigerZustandsuebergangError: if this Artikel is no high-severity
+                advisory or was already reported in a briefing.
+        """
+        self._pruefe_offene_hohe_warnung()
+        return replace(self, status=ArtikelStatus.EINGEGANGEN, relevanz_score=None)
+
     def ins_briefing_aufnehmen(self) -> "Artikel":
         """Transition a relevant, scored article into the briefing."""
         self._pruefe_briefing_kandidat()
@@ -163,6 +192,10 @@ class Artikel:
                 f"Cannot release an Artikel in status {self.status}; expected IM_BRIEFING."
             )
         return replace(self, status=ArtikelStatus.BEWERTET)
+
+    def _pruefe_offene_hohe_warnung(self) -> None:
+        if not self.ist_hohe_warnung() or self.status == ArtikelStatus.IM_BRIEFING:
+            raise UngueltigerZustandsuebergangError("Expected an unreported high-severity advisory.")
 
     def _pruefe_briefing_kandidat(self) -> None:
         if (

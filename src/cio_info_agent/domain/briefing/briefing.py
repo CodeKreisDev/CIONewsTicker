@@ -37,7 +37,8 @@ class Briefing:
     datum: date
     positionen: tuple[BriefingPosition, ...]
     leertext: str
-    # Critical security warnings, listed in addition to the articles.
+    # Critical security warnings and high ones that concern the own system,
+    # listed in addition to the articles.
     warnungen: tuple[ArtikelId, ...] = ()
 
     def __post_init__(self) -> None:

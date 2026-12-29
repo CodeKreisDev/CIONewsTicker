@@ -466,7 +466,7 @@ def test_warnings_beyond_the_message_limit_follow_in_the_next_briefing(repos) ->
         warnungen = repo.warnungen(datum)
         gemeldet += [a.link for a in warnungen]
         offen = 20 - len(gemeldet)
-        assert ("weitere kritische BSI-Warnung" in hinweis) == (offen > 0)
+        assert ("weitere wichtige BSI-Warnung" in hinweis) == (offen > 0)
         nachricht = formatiere_briefing(datum, hinweis, entries, warnungen)
         assert sichtbare_laenge(nachricht) <= 4096
         assert warnungen or not offen
@@ -514,7 +514,7 @@ def test_many_short_warnings_stay_below_the_link_limit_of_telegram(repos) -> Non
         _warnung(artikel_repo, i, f"[kritisch] {i}")
     BriefingService(repo, FakeLLM()).erstelle(DATE)
     assert len(repo.warnungen(DATE)) == 40
-    assert "20 weitere kritische BSI-Warnungen folgen in den nächsten Briefings." in repo.lade(DATE)[1]
+    assert "20 weitere wichtige BSI-Warnungen folgen in den nächsten Briefings." in repo.lade(DATE)[1]
 
 
 def test_held_back_warnings_come_before_newer_ones(repos) -> None:
